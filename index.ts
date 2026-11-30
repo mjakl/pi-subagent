@@ -25,20 +25,20 @@ import {
   OWNER_CONTEXT_ENV,
   agentIdentity,
   parseDeniedAgentNames,
-} from "./agents.js";
+} from "./agents.ts";
 import {
   CALLS_SCHEMA_DESCRIPTION,
   formatAvailableSubagentsPrompt,
   formatSubagentToolDescription,
   formatSubagentUsageErrorExample,
   getCallFieldSchemaDescription,
-} from "./contract.js";
-import { formatCallsSummary, writeOutputArtifact } from "./output.js";
-import { renderCall, renderResult } from "./render.js";
+} from "./contract.ts";
+import { formatCallsSummary, writeOutputArtifact } from "./output.ts";
+import { renderCall, renderResult } from "./render.ts";
 import { parseInheritedCliArgs, selectInheritedPiArgv } from "./runner-cli.js";
-import { getDefaultSessionDirPath, resolveChildSessionDir } from "./session-paths.js";
-import { mapConcurrent, runAgent, type ParentModel } from "./runner.js";
-import { acquireSessionLocks, releaseSessionLocks, type SessionLockTarget } from "./session-lock.js";
+import { getDefaultSessionDirPath, resolveChildSessionDir } from "./session-paths.ts";
+import { mapConcurrent, runAgent, type ParentModel } from "./runner.ts";
+import { acquireSessionLocks, releaseSessionLocks, type SessionLockTarget } from "./session-lock.ts";
 import {
   type CallThinkingLevel,
   type InitialContext,
@@ -49,7 +49,7 @@ import {
   DEFAULT_INITIAL_CONTEXT,
   emptyUsage,
   isResultError,
-} from "./types.js";
+} from "./types.ts";
 
 // ---------------------------------------------------------------------------
 // Limits

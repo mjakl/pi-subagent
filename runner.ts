@@ -16,8 +16,8 @@ import {
   getPackageDir,
   truncateTail,
 } from "@earendil-works/pi-coding-agent";
-import { type AgentConfig, OWNER_CONTEXT_ENV, agentIdentity } from "./agents.js";
-import { DELEGATION_ENV, type DelegationMetadata } from "./delegation-metadata.js";
+import { type AgentConfig, OWNER_CONTEXT_ENV, agentIdentity } from "./agents.ts";
+import { DELEGATION_ENV, type DelegationMetadata } from "./delegation-metadata.ts";
 import {
   getInheritedProjectTrustArgs,
   parseInheritedCliArgs,
@@ -33,7 +33,7 @@ import {
   emptyUsage,
   getFinalOutput,
   normalizeCompletedResult,
-} from "./types.js";
+} from "./types.ts";
 
 const isWindows = process.platform === "win32";
 const SIGKILL_TIMEOUT_MS = 500;

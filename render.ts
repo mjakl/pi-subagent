@@ -18,7 +18,7 @@ import {
 	getFinalOutput,
 	isResultError,
 	isResultSuccess,
-} from "./types.js";
+} from "./types.ts";
 
 const COLLAPSED_LINE_COUNT = 8;
 

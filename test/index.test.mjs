@@ -3,17 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createJiti } from "jiti";
 import { ProjectTrustStore, SessionManager } from "@earendil-works/pi-coding-agent";
 
-const jiti = createJiti(import.meta.url);
-const {
-  default: registerSubagentExtension,
+import registerSubagentExtension, {
   getProjectTrustOverrideFromArgv,
   resolveCallCwd,
   normalizeCalls,
-} = await jiti.import("../index.ts");
-const { parseDeniedAgentNames } = await jiti.import("../agents.ts");
+} from "../index.ts";
+import { parseDeniedAgentNames } from "../agents.ts";
 
 function createPiHarness() {
   const handlers = new Map();

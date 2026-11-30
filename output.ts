@@ -9,7 +9,7 @@ import {
   truncateLine,
 } from "@earendil-works/pi-coding-agent";
 import { getResultSummaryText } from "./runner-events.js";
-import { type SingleResult, isResultError, isResultSuccess } from "./types.js";
+import { type SingleResult, isResultError, isResultSuccess } from "./types.ts";
 
 export type SaveFullOutput = (content: string) => string | null;
 

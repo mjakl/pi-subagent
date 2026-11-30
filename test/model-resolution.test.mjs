@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJiti } from "jiti";
 import { resolveCliModel } from "@earendil-works/pi-coding-agent";
+import { buildModelArgs } from "../runner.ts";
 
-const { buildModelArgs } = await createJiti(import.meta.url).import("../runner.ts");
 const models = [
   { provider: "anthropic", id: "claude-test", name: "Claude test" },
   { provider: "openai", id: "gpt-test", name: "GPT test" },
