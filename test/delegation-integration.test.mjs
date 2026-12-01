@@ -12,7 +12,8 @@ import { resolveChildSessionDir } from "../session-paths.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const rpcEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent/rpc-entry"));
-const cliEntry = fileURLToPath(new URL("cli.js", import.meta.resolve("@earendil-works/pi-coding-agent")));
+const piManifest = new URL("../package.json", import.meta.resolve("@earendil-works/pi-coding-agent"));
+const cliEntry = fileURLToPath(new URL(JSON.parse(fs.readFileSync(piManifest, "utf8")).bin.pi, piManifest));
 const customType = "pi-subagent:delegation";
 const provider = path.join(root, "test/fixtures/delegation-provider.ts");
 const helper = path.join(root, "delegation-metadata.ts");
@@ -63,11 +64,11 @@ function results(event) {
 }
 
 class Rpc {
-  constructor(cwd, env, args, cli = false) {
+  constructor(cwd, env, args, cli) {
     this.events = [];
     this.waiters = new Set();
     this.stderr = "";
-    this.proc = spawn(process.execPath, [...(cli ? [cliEntry, "--mode", "rpc"] : [rpcEntry]), ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    this.proc = spawn(process.execPath, [...(cli ? [cli, "--mode", "rpc"] : [rpcEntry]), ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     this.closed = new Promise((resolve) => this.proc.once("close", (code, signal) => {
       this.exit = { code, signal };
       for (const waiter of this.waiters) waiter();
@@ -188,17 +189,17 @@ function setup(t, { workerThinking } = {}) {
   });
   return {
     dir, cwd, agentDir, sessionDir, tmp, log,
-    start({ rootOnly = false, rootId = "delegation-test-root", launchPayload, thinking, model = "deterministic", cli = false,
-      launchCwd = cwd, storage = sessionDir, envOverrides = {}, resumeFile,
+    start({ rootOnly = false, rootId = "delegation-test-root", launchPayload, thinking, model = "deterministic", cli,
+      launchCwd = cwd, storage = sessionDir, envOverrides = {}, resumeFile, packageDir,
     } = {}) {
       const launchEnv = { ...env, ...envOverrides };
       if (launchPayload) launchEnv.PI_SUBAGENT_DELEGATION = JSON.stringify(launchPayload);
       const client = new Rpc(launchCwd, launchEnv, [
         "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-builtin-tools",
         "--extension", provider,
-        "--extension", rootOnly ? path.join(root, "test/fixtures/delegation-root-only.ts") : path.join(root, "index.ts"),
-        // Deliberately omit the helper in the root-only case: runner.ts must supply it.
-        ...(rootOnly ? [] : ["--extension", helper]),
+        "--extension", packageDir ?? (rootOnly ? path.join(root, "test/fixtures/delegation-root-only.ts") : path.join(root, "index.ts")),
+        // In these cases only runner.ts should load the helper in the child.
+        ...(rootOnly || packageDir ? [] : ["--extension", helper]),
         "--provider", "delegation-test", "--model", model,
         ...(thinking ? ["--thinking", thinking] : []),
         ...(resumeFile ? ["--session", resumeFile] : ["--session-id", rootId]), ...(storage === null ? [] : ["--session-dir", storage]),
@@ -213,6 +214,36 @@ function setup(t, { workerThinking } = {}) {
     },
   };
 }
+
+test("real Pi loads the package manifest and continues a named child after parent restart", { timeout: 120_000 }, async (t) => {
+  const fixture = setup(t);
+  const packageDir = process.env.PI_SUBAGENT_TEST_PACKAGE_DIR ?? root;
+  const cli = process.env.PI_SUBAGENT_TEST_PI_CLI ?? cliEntry;
+  const rpc = fixture.start({ packageDir, cli });
+  const parent = await rpc.command("get_state");
+  const [first] = results(await rpc.prompt({ tag: "first-package-call", calls: [childCall("package-child-first", { session: "work" })] }));
+  assert.equal(first.session.created, true);
+  const launched = fixture.observation("package-child-first");
+  assert.notEqual(launched.pid, fixture.observation("first-package-call").pid);
+  assert.equal(launched.sessionId, first.session.id);
+  const before = jsonl(launched.file);
+  const origin = assertOrigin(before, parent.sessionId, "worker", "work");
+  assert.match(JSON.stringify(before.findLast(entry => entry.type === "message" && entry.message.role === "assistant")), /fixture:package-child-first/);
+  await rpc.close();
+  assert.equal(rpc.exit.code, 0, rpc.stderr);
+
+  const resumed = fixture.start({ packageDir, cli, resumeFile: parent.sessionFile });
+  const [continued] = results(await resumed.prompt({ tag: "second-package-call", calls: [childCall("package-child-second", { session: "work" })] }));
+  assert.equal(continued.session.created, false);
+  assert.equal(continued.session.id, first.session.id);
+  const continuing = fixture.observation("package-child-second");
+  assert.equal(continuing.file, launched.file);
+  assert.match(JSON.stringify(continuing.contextMessages), /fixture:package-child-first/, "the resumed child sees the prior response");
+  const after = jsonl(continuing.file);
+  assert.deepEqual(after.slice(0, before.length), before);
+  assert.deepEqual(assertOrigin(after, parent.sessionId, "worker", "work"), origin);
+  assert.match(JSON.stringify(after.findLast(entry => entry.type === "message" && entry.message.role === "assistant")), /fixture:package-child-second/);
+});
 
 test("real Pi enforces denial before batch setup and inherits it through resumed children and descendants", { timeout: 120_000 }, async (t) => {
   const fixture = setup(t);
@@ -432,7 +463,7 @@ test("real Pi preserves thinking precedence and delegation metadata across named
 
 test("real Pi CLI accepts max and leaves model-dependent clamping to Pi", { timeout: 60_000 }, async (t) => {
   const fixture = setup(t);
-  const rpc = fixture.start({ cli: true, thinking: "max" });
+  const rpc = fixture.start({ cli: cliEntry, thinking: "max" });
   assert.equal((await rpc.command("get_state")).thinkingLevel, "off", "non-reasoning model clamps max to off");
   const [child] = results(await rpc.prompt({ tag: "max-cli", calls: [
     childCall("max-child", { session: "max", thinking: "max" }),

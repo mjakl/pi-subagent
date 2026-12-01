@@ -1,6 +1,6 @@
 {
   "name": "@mjakl/pi-subagent",
-  "version": "3.1.0",
+  "version": "4.0.0",
   "description": "Subagent extension for Pi coding agent. Delegate prompts to specialized agents with optional named sessions.",
   "type": "module",
   "main": "index.ts",
@@ -19,6 +19,7 @@
     "types.ts",
     "agents/*.md",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "pi": {
@@ -49,19 +50,19 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "^0.87.1",
-    "@earendil-works/pi-ai": "^0.87.1",
-    "@earendil-works/pi-coding-agent": "^0.87.1",
-    "@earendil-works/pi-tui": "^0.87.1",
+    "@earendil-works/pi-agent-core": "1.0.0",
+    "@earendil-works/pi-ai": "1.0.0",
+    "@earendil-works/pi-coding-agent": "1.0.0",
+    "@earendil-works/pi-tui": "1.0.0",
     "@types/node": "~22.19.21",
-    "typebox": "^1.3.6",
+    "typebox": "1.3.27",
     "typescript": "^6.0.3"
   },
   "peerDependencies": {
-    "@earendil-works/pi-agent-core": ">=0.87.1",
-    "@earendil-works/pi-ai": ">=0.87.1",
-    "@earendil-works/pi-coding-agent": ">=0.87.1",
-    "@earendil-works/pi-tui": ">=0.87.1",
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
   "peerDependenciesMeta": {

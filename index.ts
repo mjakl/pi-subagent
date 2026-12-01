@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   type ExtensionAPI,
+  type ExtensionContext,
   getAgentDir,
   ProjectTrustStore,
   SessionManager,
@@ -174,15 +175,6 @@ interface NormalizedCall {
 interface NormalizedCallsResult {
   calls?: NormalizedCall[];
   error?: string;
-}
-
-interface ExtensionExecutionContext {
-  cwd: string;
-  sessionManager: SessionSnapshotSource & {
-    getSessionId: () => string;
-    getSessionDir: () => string;
-    getSessionFile: () => string | undefined;
-  };
 }
 
 function parseInitialContext(raw: unknown): InitialContext | null {
@@ -630,19 +622,17 @@ function needsParentSnapshot(calls: NormalizedCall[]): boolean {
   );
 }
 
-function getPersistentSessionDir(ctx: ExtensionExecutionContext): string | undefined {
-  const manager = ctx.sessionManager as unknown as {
-    usesDefaultSessionDir?: () => boolean;
-  };
-
-  if (typeof manager.usesDefaultSessionDir === "function") {
-    return manager.usesDefaultSessionDir() ? undefined : ctx.sessionManager.getSessionDir();
+function getPersistentSessionDir(ctx: ExtensionContext): string | undefined {
+  const manager = ctx.sessionManager;
+  // Use Pi's own comparison when available. The read-only context contract does not expose it.
+  if ("usesDefaultSessionDir" in manager && typeof manager.usesDefaultSessionDir === "function") {
+    return manager.usesDefaultSessionDir() ? undefined : manager.getSessionDir();
   }
 
   try {
-    const current = path.resolve(ctx.sessionManager.getSessionDir());
+    const current = path.resolve(manager.getSessionDir());
     const defaultDir = path.resolve(getDefaultSessionDirPath(ctx.cwd));
-    return current === defaultDir ? undefined : ctx.sessionManager.getSessionDir();
+    return current === defaultDir ? undefined : manager.getSessionDir();
   } catch {
     return undefined;
   }
@@ -650,7 +640,7 @@ function getPersistentSessionDir(ctx: ExtensionExecutionContext): string | undef
 
 function getNamedSessionParentError(
   calls: NormalizedCall[],
-  ctx: ExtensionExecutionContext,
+  ctx: ExtensionContext,
 ): string | null {
   if (!calls.some((call) => call.session)) return null;
   if (parseBoolean(process.env[SUBAGENT_TEMP_PARENT_SESSION_ENV]) === true) {
@@ -895,10 +885,7 @@ export default function (pi: ExtensionAPI) {
           };
         }
 
-        const parentSessionError = getNamedSessionParentError(
-          calls,
-          ctx as ExtensionExecutionContext,
-        );
+        const parentSessionError = getNamedSessionParentError(calls, ctx);
         if (parentSessionError) {
           return {
             content: [{ type: "text", text: parentSessionError }],
@@ -933,7 +920,7 @@ This guard prevents self-recursion and cyclic handoffs (for example A -> B -> A)
           }
         }
 
-        const runtimeSessionDir = getPersistentSessionDir(ctx as ExtensionExecutionContext);
+        const runtimeSessionDir = getPersistentSessionDir(ctx);
         for (const call of calls) {
           if (call.session) {
             call.persistentSessionDir = resolveChildSessionDir(
