@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+
+const moduleUrl = new URL("../agents.ts", import.meta.url).href;
 
 function writeAgent(dir, name, description = `${name} description`) {
   fs.mkdirSync(dir, { recursive: true });
@@ -14,26 +15,7 @@ function writeAgent(dir, name, description = `${name} description`) {
   );
 }
 
-function createTestableAgentsModule() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-agents-"));
-  const modulePath = path.join(tmpDir, "agents.testable.ts");
-  const sourcePath = path.join(process.cwd(), "agents.ts");
-
-  const source = fs
-    .readFileSync(sourcePath, "utf-8")
-    .replace(
-      'from "@earendil-works/pi-coding-agent"',
-      `from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-coding-agent"))}`,
-    );
-  fs.writeFileSync(modulePath, source);
-
-  return {
-    moduleUrl: pathToFileURL(modulePath).href,
-    cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }),
-  };
-}
-
-function runDiscoverAgents(moduleUrl, cwd, scope, env, includeProjectAgents = true) {
+function runDiscoverAgents(cwd, scope, env, includeProjectAgents = true) {
   const script = `
     import { discoverAgents } from ${JSON.stringify(moduleUrl)};
     const result = discoverAgents(${JSON.stringify(cwd)}, ${JSON.stringify(scope)}, ${JSON.stringify(includeProjectAgents)});
@@ -41,14 +23,14 @@ function runDiscoverAgents(moduleUrl, cwd, scope, env, includeProjectAgents = tr
   `;
 
   return JSON.parse(
-    execFileSync("node", ["--experimental-strip-types", "--input-type=module", "-e", script], {
+    execFileSync(process.execPath, ["--input-type=module", "-e", script], {
       env: { ...process.env, ...env },
       encoding: "utf-8",
     }),
   );
 }
 
-function runDiscoverAgentsWithStarter(moduleUrl, cwd, env, includeProjectAgents = true) {
+function runDiscoverAgentsWithStarter(cwd, env, includeProjectAgents = true) {
   const script = `
     import { discoverAgentsWithStarter } from ${JSON.stringify(moduleUrl)};
     const result = discoverAgentsWithStarter(${JSON.stringify(cwd)}, ${JSON.stringify(includeProjectAgents)});
@@ -56,7 +38,7 @@ function runDiscoverAgentsWithStarter(moduleUrl, cwd, env, includeProjectAgents 
   `;
 
   return JSON.parse(
-    execFileSync("node", ["--experimental-strip-types", "--input-type=module", "-e", script], {
+    execFileSync(process.execPath, ["--input-type=module", "-e", script], {
       env: { ...process.env, ...env },
       encoding: "utf-8",
     }),
@@ -67,13 +49,12 @@ test("PI_CODING_AGENT_DIR overrides the default user agent directory", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-agents-fixture-"));
   const homeDir = path.join(tmpDir, "home");
   const configDir = path.join(tmpDir, "override-config");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   writeAgent(path.join(homeDir, ".pi", "agent", "agents"), "home-agent");
   writeAgent(path.join(configDir, "agents"), "override-agent");
 
   try {
-    const discovery = runDiscoverAgents(moduleUrl, tmpDir, "user", {
+    const discovery = runDiscoverAgents(tmpDir, "user", {
       HOME: homeDir,
       PI_CODING_AGENT_DIR: configDir,
     });
@@ -84,7 +65,6 @@ test("PI_CODING_AGENT_DIR overrides the default user agent directory", () => {
       [{ name: "override-agent", source: "user" }],
     );
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -95,7 +75,6 @@ test("project agents override the active user config directory", () => {
   const configDir = path.join(tmpDir, "override-config");
   const projectDir = path.join(tmpDir, "project");
   const nestedCwd = path.join(projectDir, "src", "feature");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   writeAgent(path.join(homeDir, ".pi", "agent", "agents"), "home-only");
   writeAgent(path.join(configDir, "agents"), "shared", "user shared");
@@ -104,7 +83,7 @@ test("project agents override the active user config directory", () => {
   fs.mkdirSync(nestedCwd, { recursive: true });
 
   try {
-    const discovery = runDiscoverAgents(moduleUrl, nestedCwd, "both", {
+    const discovery = runDiscoverAgents(nestedCwd, "both", {
       HOME: homeDir,
       PI_CODING_AGENT_DIR: configDir,
     });
@@ -116,7 +95,6 @@ test("project agents override the active user config directory", () => {
     assert.equal(byName.get("global-only")?.source, "user");
     assert.equal(byName.has("home-only"), false);
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -125,7 +103,6 @@ test("excludes project agents when project trust is disabled", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-agents-fixture-"));
   const configDir = path.join(tmpDir, "override-config");
   const projectDir = path.join(tmpDir, "project");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   writeAgent(path.join(configDir, "agents"), "shared", "user shared");
   writeAgent(path.join(projectDir, ".pi", "agents"), "shared", "project shared");
@@ -133,7 +110,6 @@ test("excludes project agents when project trust is disabled", () => {
 
   try {
     const discovery = runDiscoverAgents(
-      moduleUrl,
       projectDir,
       "both",
       { PI_CODING_AGENT_DIR: configDir },
@@ -146,7 +122,6 @@ test("excludes project agents when project trust is disabled", () => {
       [{ name: "shared", source: "user" }],
     );
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -155,13 +130,11 @@ test("creates a user starter instead of loading an untrusted project-only agent"
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-agents-fixture-"));
   const configDir = path.join(tmpDir, "override-config");
   const projectDir = path.join(tmpDir, "project");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   writeAgent(path.join(projectDir, ".pi", "agents"), "project-only");
 
   try {
     const result = runDiscoverAgentsWithStarter(
-      moduleUrl,
       projectDir,
       { PI_CODING_AGENT_DIR: configDir },
       false,
@@ -174,7 +147,6 @@ test("creates a user starter instead of loading an untrusted project-only agent"
       [{ name: "explore", source: "user" }],
     );
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -184,7 +156,6 @@ test("parses optional session guidance from agent frontmatter", () => {
   const homeDir = path.join(tmpDir, "home");
   const configDir = path.join(tmpDir, "override-config");
   const agentsDir = path.join(configDir, "agents");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   fs.mkdirSync(agentsDir, { recursive: true });
   fs.writeFileSync(
@@ -197,7 +168,7 @@ test("parses optional session guidance from agent frontmatter", () => {
   );
 
   try {
-    const discovery = runDiscoverAgents(moduleUrl, tmpDir, "user", {
+    const discovery = runDiscoverAgents(tmpDir, "user", {
       HOME: homeDir,
       PI_CODING_AGENT_DIR: configDir,
     });
@@ -214,7 +185,6 @@ test("parses optional session guidance from agent frontmatter", () => {
       "Use a named session only after the first broad pass.",
     );
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -223,7 +193,6 @@ test("parses positive inactivityTimeout defaults and ignores invalid values", ()
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-agents-fixture-"));
   const configDir = path.join(tmpDir, "override-config");
   const agentsDir = path.join(configDir, "agents");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   fs.mkdirSync(agentsDir, { recursive: true });
   for (const [name, value] of [["valid", "17"], ["zero", "0"], ["text", "soon"]]) {
@@ -234,7 +203,7 @@ test("parses positive inactivityTimeout defaults and ignores invalid values", ()
   }
 
   try {
-    const discovery = runDiscoverAgents(moduleUrl, tmpDir, "user", {
+    const discovery = runDiscoverAgents(tmpDir, "user", {
       PI_CODING_AGENT_DIR: configDir,
     });
     const byName = new Map(discovery.agents.map((agent) => [agent.name, agent]));
@@ -242,7 +211,6 @@ test("parses positive inactivityTimeout defaults and ignores invalid values", ()
     assert.equal(byName.get("zero")?.inactivityTimeout, undefined);
     assert.equal(byName.get("text")?.inactivityTimeout, undefined);
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -251,7 +219,6 @@ test("parses explicit noTools while preserving empty tools inheritance", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-agents-fixture-"));
   const configDir = path.join(tmpDir, "override-config");
   const agentsDir = path.join(configDir, "agents");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   fs.mkdirSync(agentsDir, { recursive: true });
   fs.writeFileSync(
@@ -264,7 +231,7 @@ test("parses explicit noTools while preserving empty tools inheritance", () => {
   );
 
   try {
-    const discovery = runDiscoverAgents(moduleUrl, tmpDir, "user", {
+    const discovery = runDiscoverAgents(tmpDir, "user", {
       PI_CODING_AGENT_DIR: configDir,
     });
     const byName = new Map(discovery.agents.map((agent) => [agent.name, agent]));
@@ -273,7 +240,6 @@ test("parses explicit noTools while preserving empty tools inheritance", () => {
     assert.equal(byName.get("inherit")?.tools, undefined);
     assert.equal(byName.get("inherit")?.noTools, undefined);
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -282,10 +248,9 @@ test("creates a starter explore agent when no agents are found", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-agents-fixture-"));
   const homeDir = path.join(tmpDir, "home");
   const configDir = path.join(tmpDir, "override-config");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   try {
-    const result = runDiscoverAgentsWithStarter(moduleUrl, tmpDir, {
+    const result = runDiscoverAgentsWithStarter(tmpDir, {
       HOME: homeDir,
       PI_CODING_AGENT_DIR: configDir,
     });
@@ -304,7 +269,6 @@ test("creates a starter explore agent when no agents are found", () => {
     assert.match(content, /sessionPreference: persistent/);
     assert.match(content, /sessionHint: Prefer a topic-specific named session for iterative codebase exploration, e\.g\. session="explore-auth"\. Use ephemeral calls for one-off or parallel independent searches\./);
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -314,12 +278,11 @@ test("does not create a starter agent when a project agent exists", () => {
   const homeDir = path.join(tmpDir, "home");
   const configDir = path.join(tmpDir, "override-config");
   const projectDir = path.join(tmpDir, "project");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   writeAgent(path.join(projectDir, ".pi", "agents"), "project-only");
 
   try {
-    const result = runDiscoverAgentsWithStarter(moduleUrl, projectDir, {
+    const result = runDiscoverAgentsWithStarter(projectDir, {
       HOME: homeDir,
       PI_CODING_AGENT_DIR: configDir,
     });
@@ -332,7 +295,6 @@ test("does not create a starter agent when a project agent exists", () => {
     );
     assert.equal(fs.existsSync(path.join(configDir, "agents")), false);
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -342,13 +304,12 @@ test("starter creation does not overwrite an existing explore file", () => {
   const homeDir = path.join(tmpDir, "home");
   const configDir = path.join(tmpDir, "override-config");
   const agentsDir = path.join(configDir, "agents");
-  const { moduleUrl, cleanup } = createTestableAgentsModule();
 
   fs.mkdirSync(agentsDir, { recursive: true });
   fs.writeFileSync(path.join(agentsDir, "explore.md"), "not a valid agent\n");
 
   try {
-    const result = runDiscoverAgentsWithStarter(moduleUrl, tmpDir, {
+    const result = runDiscoverAgentsWithStarter(tmpDir, {
       HOME: homeDir,
       PI_CODING_AGENT_DIR: configDir,
     });
@@ -361,7 +322,6 @@ test("starter creation does not overwrite an existing explore file", () => {
       [{ name: "explore", source: "user" }],
     );
   } finally {
-    cleanup();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

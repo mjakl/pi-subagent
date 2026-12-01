@@ -1,18 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createJiti } from "jiti";
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
 } from "@earendil-works/pi-coding-agent";
 
-const jiti = createJiti(import.meta.url);
-const {
+import {
   formatCallsSummary,
   formatFullCallsSummary,
   writeOutputArtifact,
-} = await jiti.import("../output.ts");
+} from "../output.ts";
 
 function makeResult(index, text, overrides = {}) {
   return {

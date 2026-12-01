@@ -11,24 +11,10 @@ import { isResultError, isResultSuccess, normalizeCompletedResult } from "../typ
 function createTestableRunnerModule(options = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-runner-"));
   const modulePath = path.join(tmpDir, "runner.testable.ts");
-  const codingAgentDir = path.join(
-    process.cwd(),
-    "node_modules",
-    "@earendil-works",
-    "pi-coding-agent",
-    "dist",
-  );
-  let source = fs
-    .readFileSync(path.join(process.cwd(), "runner.ts"), "utf-8")
-    .replace(
-      'from "@earendil-works/pi-coding-agent"',
-      `from ${JSON.stringify(pathToFileURL(path.join(codingAgentDir, "index.js")).href)}`,
-    )
-    .replace('from "./runner-cli.js"', `from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "runner-cli.js")).href)}`)
-    .replace('from "./runner-events.js"', `from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "runner-events.js")).href)}`)
-    .replace('from "./agents.js"', `from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "agents.ts")).href)}`)
-    .replace('from "./types.js"', `from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "types.ts")).href)}`)
-    .replace('from "./delegation-metadata.js"', `from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "delegation-metadata.ts")).href)}`)
+  const runnerUrl = new URL("../runner.ts", import.meta.url);
+  let source = fs.readFileSync(runnerUrl, "utf8")
+    .replace('from "@earendil-works/pi-coding-agent"', `from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-coding-agent"))}`)
+    .replace(/from "(\.\/[^"\n]+)"/g, (_, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`)
     .replace('new URL("./delegation-metadata.ts", import.meta.url)', `new URL(${JSON.stringify(pathToFileURL(path.join(process.cwd(), "delegation-metadata.ts")).href)})`);
   if (options.rpcEntryPath !== undefined) {
     source = source.replace(
@@ -68,7 +54,7 @@ function createRunnerProcessHarness(name, runnerOptions = {}) {
     tmpDir,
     harnessPath,
     runJson: () => JSON.parse(
-      execFileSync(process.execPath, ["--experimental-strip-types", harnessPath], {
+      execFileSync(process.execPath, [harnessPath], {
         encoding: "utf8",
         timeout: 10_000,
       }),
@@ -1285,7 +1271,7 @@ test("thinking precedence preserves CLI fallback and unset behavior across sessi
   const { moduleUrl, cleanup } = createTestableRunnerModule();
   try {
     for (const fallback of [undefined, "medium"]) {
-      const output = execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `
+      const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
         process.env.PI_CODING_AGENT = "true";
         process.argv = ["node", "pi", ...${JSON.stringify(fallback ? ["--thinking", fallback] : [])}];
         const { buildPiArgs } = await import(${JSON.stringify(moduleUrl)});

@@ -36,7 +36,7 @@ function createTestableRenderModule() {
       `from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "runner-events.js")).href)}`,
     )
     .replace(
-      'from "./types.js"',
+      'from "./types.ts"',
       `from ${JSON.stringify(pathToFileURL(path.join(process.cwd(), "types.ts")).href)}`,
     );
   fs.writeFileSync(modulePath, source);

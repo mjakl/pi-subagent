@@ -5,7 +5,7 @@
  * and the dynamic agent catalog and guards in the injected system prompt.
  */
 
-import type { AgentConfig } from "./agents.js";
+import type { AgentConfig } from "./agents.ts";
 
 export interface DelegationGuardSummary {
   currentDepth: number;
