@@ -33,7 +33,13 @@ There are many subagent extensions for Pi; this one is mine.
 
 ### Install
 
-Requires Pi 0.87.1 or newer.
+pi-subagent 4.x supports Pi 1.x, starting at **Pi 1.0.0**. The npm peer ranges let Pi supply its own packages; they do not declare support for older hosts. See the [changelog](CHANGELOG.md) for the breaking change.
+
+If you still use Pi 0.87.1 through the end of the 0.x series, pin pi-subagent to the last release that supports those hosts:
+
+```bash
+pi install npm:@mjakl/pi-subagent@3.1.0
+```
 
 #### Option 1: Install from npm (recommended)
 
@@ -60,11 +66,13 @@ npm install
 
 ### Upgrade existing installations
 
-Version 3.1.0 corrects where named-session locks are stored. Before upgrading from an earlier version:
+For pi-subagent 4.x, upgrade Pi to at least 1.0.0 before loading the new extension.
+
+Version 3.1.0 corrected where named-session locks are stored. If upgrading from before 3.1.0:
 
 1. Finish or cancel affected delegations and wait for their child processes to exit.
 2. While idle, restart or reload all affected parent Pi runtimes, including terminal, RPC, and SDK hosts, so they load the new extension before any new delegations.
-3. Do not let old and new extension versions access the same persistent child session concurrently. Upgrading Pi to 0.87.1 alone does not replace extension code already loaded in a running process.
+3. Do not let old and new extension versions access the same persistent child session concurrently. Upgrading Pi alone does not replace extension code already loaded in a running process.
 
 No session migration is needed. Existing session files, IDs, names, and history stay in place. The extension does not automatically delete stale locks; remove a reported stale lock only after confirming its child is no longer running.
 
@@ -620,6 +628,20 @@ Internal env vars managed by the extension and propagated to child processes:
 - `PI_SUBAGENT_PREVENT_CYCLES`
 
 Recommended integration note: if another extension needs to detect whether it is running inside a delegated subagent process, check `PI_SUBAGENT_DEPTH`. Treat `PI_SUBAGENT_DEPTH > 0` as "this pi process is a subagent".
+
+### Verify the packed extension on Pi 1.x
+
+`npm ci` installs the exact Pi 1.0.0 development host used by `npm test`. When changing host compatibility or packaging, also run the package integration test against the actual tarball. For example, from the repository root on a POSIX shell:
+
+```bash
+scratch=$(mktemp -d)
+tarball=$(npm pack --silent --pack-destination "$scratch")
+tar -xzf "$scratch/$tarball" -C "$scratch"
+PI_SUBAGENT_TEST_PACKAGE_DIR="$scratch/package" \
+  node --test --test-name-pattern='real Pi loads the package manifest' test/delegation-integration.test.mjs
+```
+
+Repeat with `PI_SUBAGENT_TEST_PI_CLI` set to the absolute path of the `pi` JavaScript bin from a separate, locked install of the current stable Pi 1.x. The test uses temporary homes and sessions and a deterministic in-process provider. It checks that a parent loads the package, launches a separate child, and resumes the same child history and ownership after a parent restart. It does not need provider credentials.
 
 ## Attribution
 
