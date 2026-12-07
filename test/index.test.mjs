@@ -12,7 +12,7 @@ import registerSubagentExtension, {
 } from "../index.ts";
 import { parseDeniedAgentNames } from "../agents.ts";
 
-function createPiHarness() {
+function createPiHarness(activeTools = ["subagent"]) {
   const handlers = new Map();
   const tools = new Map();
   const flags = new Map();
@@ -28,6 +28,9 @@ function createPiHarness() {
       const eventHandlers = handlers.get(event) ?? [];
       eventHandlers.push(handler);
       handlers.set(event, eventHandlers);
+    },
+    getActiveTools() {
+      return [...activeTools];
     },
     registerTool(tool) {
       tools.set(tool.name, tool);
@@ -61,6 +64,24 @@ function createContext(cwd, trusted) {
     },
   };
 }
+
+test("an unavailable owner is reported only on turns with the subagent tool active", async (t) => {
+  const previous = process.env.PI_SUBAGENT_OWNER_CONTEXT;
+  process.env.PI_SUBAGENT_OWNER_CONTEXT = "{}";
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_SUBAGENT_OWNER_CONTEXT;
+    else process.env.PI_SUBAGENT_OWNER_CONTEXT = previous;
+  });
+
+  const activeTools = ["read", "bash"];
+  const harness = createPiHarness(activeTools);
+  const beforeStart = harness.handlers.get("before_agent_start")[0];
+  const event = { systemPrompt: "base" };
+  const ctx = createContext(process.cwd(), false);
+  assert.equal(await beforeStart(event, ctx), undefined);
+  activeTools.push("subagent");
+  assert.match((await beforeStart(event, ctx)).systemPrompt, /^base\n\nSubagent delegation unavailable:/);
+});
 
 test("deny policy parses exact names without normalization or wildcard matching", () => {
   for (const raw of [undefined, "[]", "  []  "]) {

@@ -215,6 +215,16 @@ function setup(t, { workerThinking } = {}) {
   };
 }
 
+test("a tools-scoped worker does not receive the parent's delegation catalog", async (t) => {
+  const fixture = setup(t);
+  fs.writeFileSync(path.join(fixture.agentDir, "agents", "worker.md"),
+    "---\nname: worker\ndescription: Read-only worker\ntools: [read]\n---\nInspect the project.\n");
+  const rpc = fixture.start();
+  results(await rpc.prompt({ tag: "parent", calls: [childCall("scoped-worker")] }));
+  assert.match(fixture.observation("parent").systemPrompt, /## Available Subagents/);
+  assert.doesNotMatch(fixture.observation("scoped-worker").systemPrompt, /## Available Subagents/);
+});
+
 test("real Pi loads the package manifest and continues a named child after parent restart", { timeout: 120_000 }, async (t) => {
   const fixture = setup(t);
   const packageDir = process.env.PI_SUBAGENT_TEST_PACKAGE_DIR ?? root;
