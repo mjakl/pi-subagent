@@ -41,6 +41,15 @@ function createPiHarness(activeTools = ["subagent"]) {
   return { handlers, tools, flags };
 }
 
+function setEnv(t, key, value) {
+  const previous = process.env[key];
+  process.env[key] = value;
+  t.after(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  });
+}
+
 function writeAgent(dir, name) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
@@ -80,7 +89,10 @@ test("an unavailable owner is reported only on turns with the subagent tool acti
   const ctx = createContext(process.cwd(), false);
   assert.equal(await beforeStart(event, ctx), undefined);
   activeTools.push("subagent");
-  assert.match((await beforeStart(event, ctx)).systemPrompt, /^base\n\nSubagent delegation unavailable:/);
+  assert.match((await beforeStart(event, ctx)).systemPrompt, /Subagent delegation unavailable:/);
+  const sections = {};
+  assert.equal(await beforeStart({ ...event, systemPromptOptions: { sections } }, ctx), undefined);
+  assert.match(sections.subagents, /^Subagent delegation unavailable:/);
 });
 
 test("deny policy parses exact names without normalization or wildcard matching", () => {
@@ -121,8 +133,8 @@ for (const raw of [undefined, "[]", '["worker"]', '[" worker ","worker*"]', '["w
         assert.deepEqual(fs.readdirSync(userAgents).sort(), ["case-variant.md", "worker-extra.md", "worker.md"], "no fallback agent created for policy-filtered discovery");
         return;
       }
-      assert.match(patch.systemPrompt, /\*\*Worker\*\* \(user\)/);
-      assert.match(patch.systemPrompt, /\*\*worker-extra\*\* \(user\)/);
+      assert.match(patch.systemPrompt, /\*\*Worker\*\*:/);
+      assert.match(patch.systemPrompt, /\*\*worker-extra\*\*:/);
       if (raw === '["worker"]') {
         assert.doesNotMatch(patch.systemPrompt, /\*\*worker\*\*/);
         process.env.PI_SUBAGENT_DENY_AGENTS = "[]";
@@ -314,10 +326,10 @@ for (const scenario of ["existing agents", "starter creation", "starter creation
       );
 
       if (scenario === "existing agents") {
-        assert.match(promptPatch.systemPrompt, /\*\*existing\*\* \(user\)/);
+        assert.match(promptPatch.systemPrompt, /\*\*existing\*\*:/);
         assert.deepEqual(notifications, []);
       } else if (scenario === "starter creation") {
-        assert.match(promptPatch.systemPrompt, /\*\*explore\*\* \(user\)/);
+        assert.match(promptPatch.systemPrompt, /\*\*explore\*\* \(persistent\):/);
         assert.equal(notifications.length, 1);
         assert.match(notifications[0].message, /Created starter subagent "explore"/);
         assert.equal(notifications[0].type, "info");
@@ -334,6 +346,47 @@ for (const scenario of ["existing agents", "starter creation", "starter creation
     }
   });
 }
+
+test("available agents use a structured section when present and append to legacy prompts otherwise", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-section-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  setEnv(t, "PI_CODING_AGENT_DIR", dir);
+  writeAgent(path.join(dir, "agents"), "worker");
+  const { handlers } = createPiHarness();
+  const ctx = createContext(dir, false);
+  await handlers.get("session_start")[0]({}, ctx);
+  const beforeStart = handlers.get("before_agent_start")[0];
+  const sections = { other: "Keep me" };
+  const event = { systemPrompt: "base", systemPromptOptions: { sections } };
+  assert.equal(await beforeStart(event, ctx), undefined);
+  assert.deepEqual(sections, { other: "Keep me", subagents: "- **worker**: worker description" });
+  assert.equal(event.systemPrompt, "base");
+  for (const legacy of [{ systemPrompt: "base" }, { systemPrompt: "base", systemPromptOptions: {} }]) {
+    assert.deepEqual(await beforeStart(legacy, ctx), { systemPrompt: `base\n\n## Available Subagents\n\n${sections.subagents}` });
+  }
+});
+
+test("invalid calls explain how to repair the request", () => {
+  for (const calls of [undefined, []]) {
+    const { error } = normalizeCalls(calls, process.cwd());
+    const example = JSON.parse(error.slice(error.indexOf("{")));
+    assert.equal(normalizeCalls(example.calls, process.cwd()).error, undefined);
+  }
+  assert.match(normalizeCalls([{ agent: "worker", prompt: " " }], process.cwd()).error, /calls\[0\]\.prompt must be a non-empty string/);
+});
+
+test("named sessions explain how to delegate from non-persistent parents", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-parent-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  setEnv(t, "PI_CODING_AGENT_DIR", dir);
+  writeAgent(path.join(dir, "agents"), "worker");
+  const tool = createPiHarness().tools.get("subagent");
+  const ctx = createContext(dir, false);
+  const run = () => tool.execute("named", { calls: [{ agent: "worker", prompt: "hello", session: "work" }] }, undefined, undefined, ctx);
+  assert.match((await run()).content[0].text, /Omit `session`.*without --no-session/);
+  setEnv(t, "PI_SUBAGENT_TEMP_PARENT_SESSION", "1");
+  assert.match((await run()).content[0].text, /Omit `session` or use a named parent subagent session/);
+});
 
 test("implicit Pi trust does not enable project-only agents", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-index-"));
@@ -352,7 +405,7 @@ test("implicit Pi trust does not enable project-only agents", async () => {
       ctx,
     );
 
-    assert.match(promptPatch.systemPrompt, /\*\*explore\*\* \(user\)/);
+    assert.match(promptPatch.systemPrompt, /\*\*explore\*\* \(persistent\):/);
     assert.doesNotMatch(promptPatch.systemPrompt, /project-only/);
   } finally {
     if (previousConfigDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -405,7 +458,7 @@ test("extension lifecycle excludes untrusted project agents consistently", async
       ctx,
     );
 
-    assert.match(promptPatch.systemPrompt, /\*\*explore\*\* \(user\)/);
+    assert.match(promptPatch.systemPrompt, /\*\*explore\*\* \(persistent\):/);
     assert.doesNotMatch(promptPatch.systemPrompt, /project-only/);
 
     const invalidTimeout = await harness.tools.get("subagent").execute(
