@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  type BeforeAgentStartEvent,
   type ExtensionAPI,
   type ExtensionContext,
   getAgentDir,
@@ -28,11 +29,11 @@ import {
   parseDeniedAgentNames,
 } from "./agents.ts";
 import {
+  CALL_FIELDS,
   CALLS_SCHEMA_DESCRIPTION,
   formatAvailableSubagentsPrompt,
   formatSubagentToolDescription,
   formatSubagentUsageErrorExample,
-  getCallFieldSchemaDescription,
 } from "./contract.ts";
 import { formatCallsSummary, writeOutputArtifact } from "./output.ts";
 import { renderCall, renderResult } from "./render.ts";
@@ -78,53 +79,53 @@ const inheritedSessionDir = parseInheritedCliArgs(inheritedPiArgv).sessionDir;
 
 const CallItem = Type.Object({
   agent: Type.String({
-    description: getCallFieldSchemaDescription("agent"),
+    description: CALL_FIELDS.agent,
     minLength: 1,
   }),
   prompt: Type.String({
-    description: getCallFieldSchemaDescription("prompt"),
+    description: CALL_FIELDS.prompt,
     minLength: 1,
   }),
   model: Type.Optional(
     Type.String({
-      description: getCallFieldSchemaDescription("model"),
+      description: CALL_FIELDS.model,
       minLength: 1,
     }),
   ),
   thinking: Type.Optional(
     StringEnum(CALL_THINKING_LEVELS, {
-      description: getCallFieldSchemaDescription("thinking"),
+      description: CALL_FIELDS.thinking,
     }),
   ),
   cwd: Type.Optional(
     Type.String({
-      description: getCallFieldSchemaDescription("cwd"),
+      description: CALL_FIELDS.cwd,
       minLength: 1,
     }),
   ),
   initialContext: Type.Optional(
     StringEnum(["empty", "parent"] as const, {
-      description: getCallFieldSchemaDescription("initialContext"),
+      description: CALL_FIELDS.initialContext,
       default: DEFAULT_INITIAL_CONTEXT,
     }),
   ),
   session: Type.Optional(
     Type.String({
-      description: getCallFieldSchemaDescription("session"),
+      description: CALL_FIELDS.session,
       minLength: 1,
       maxLength: SESSION_HANDLE_MAX_LENGTH,
     }),
   ),
   inactivityTimeout: Type.Optional(
     Type.Integer({
-      description: getCallFieldSchemaDescription("inactivityTimeout"),
+      description: CALL_FIELDS.inactivityTimeout,
       minimum: 1,
       maximum: MAX_TIMER_SECONDS,
     }),
   ),
   timeout: Type.Optional(
     Type.Integer({
-      description: getCallFieldSchemaDescription("timeout"),
+      description: CALL_FIELDS.timeout,
       minimum: 1,
       maximum: MAX_TIMER_SECONDS,
     }),
@@ -687,6 +688,19 @@ function makePlaceholderResult(call: NormalizedCall): SingleResult {
   };
 }
 
+// Prefer a diffable section, but keep the text fallback for hosts without sections.
+function setSubagentPrompt(
+  event: BeforeAgentStartEvent,
+  content: string,
+) {
+  const sections = event.systemPromptOptions?.sections;
+  if (sections) {
+    sections.subagents = content;
+    return;
+  }
+  return { systemPrompt: `${event.systemPrompt}\n\n## Available Subagents\n\n${content}` };
+}
+
 // ---------------------------------------------------------------------------
 // Extension entry point
 // ---------------------------------------------------------------------------
@@ -790,21 +804,12 @@ export default function (pi: ExtensionAPI) {
         ).discovery.agents.filter((agent) => !denyPolicy.names.has(agent.name));
       } catch (error) {
         discoveredAgents = [];
-        return { systemPrompt: `${event.systemPrompt}\n\nSubagent delegation unavailable: ${String(error)}` };
+        return setSubagentPrompt(event, `Subagent delegation unavailable: ${String(error)}`);
       }
     }
     if (discoveredAgents.length === 0) return;
 
-    return {
-      systemPrompt:
-        event.systemPrompt +
-        formatAvailableSubagentsPrompt(discoveredAgents, {
-          currentDepth,
-          maxDepth,
-          preventCycles,
-          ancestorAgentStack,
-        }),
-    };
+    return setSubagentPrompt(event, formatAvailableSubagentsPrompt(discoveredAgents, depthConfig));
   });
 
   pi.on("tool_result", (event) => {
@@ -912,7 +917,7 @@ export default function (pi: ExtensionAPI) {
                   text: `Blocked: delegation cycle detected. Requested agent(s) already in the delegation stack: ${cycleViolations.join(", ")}.
 Current stack: ${stackText}
 
-This guard prevents self-recursion and cyclic handoffs (for example A -> B -> A).`,
+Choose an agent outside this stack or finish the task without delegating.`,
                 },
               ],
               details: makeDetails([], true),

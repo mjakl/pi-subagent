@@ -221,8 +221,8 @@ test("a tools-scoped worker does not receive the parent's delegation catalog", a
     "---\nname: worker\ndescription: Read-only worker\ntools: [read]\n---\nInspect the project.\n");
   const rpc = fixture.start();
   results(await rpc.prompt({ tag: "parent", calls: [childCall("scoped-worker")] }));
-  assert.match(fixture.observation("parent").systemPrompt, /## Available Subagents/);
-  assert.doesNotMatch(fixture.observation("scoped-worker").systemPrompt, /## Available Subagents/);
+  assert.match(fixture.observation("parent").systemPrompt, /<subagents>/);
+  assert.doesNotMatch(fixture.observation("scoped-worker").systemPrompt, /<subagents>/);
 });
 
 test("real Pi loads the package manifest and continues a named child after parent restart", { timeout: 120_000 }, async (t) => {
@@ -236,6 +236,7 @@ test("real Pi loads the package manifest and continues a named child after paren
   const launched = fixture.observation("package-child-first");
   assert.notEqual(launched.pid, fixture.observation("first-package-call").pid);
   assert.equal(launched.sessionId, first.session.id);
+  assert.match(launched.systemPrompt, /<subagents>\n- \*\*/);
   const before = jsonl(launched.file);
   const origin = assertOrigin(before, parent.sessionId, "worker", "work");
   assert.match(JSON.stringify(before.findLast(entry => entry.type === "message" && entry.message.role === "assistant")), /fixture:package-child-first/);
@@ -685,13 +686,13 @@ test("current parents share the corrected lock and release it after cancellation
   const before = jsonl(fixture.log).filter(record => record.kind === "process").length;
   const conflict = await second.prompt({ tag: "lock-contender", calls: [childCall("cannot-run", { cwd: target, session: "shared" })] });
   const toolResult = (event) => event.messages.findLast(message => message.role === "toolResult" && message.toolName === "subagent");
-  assert.match(JSON.stringify(toolResult(conflict)), /already running/);
+  assert.match(toolResult(conflict).content[0].text, /already running.*Retry after/);
   assert.equal(jsonl(fixture.log).filter(record => record.kind === "process").length, before);
   const duplicate = await second.prompt({ tag: "duplicate", calls: [
     childCall("dup-one", { cwd: target, session: "duplicate" }),
     childCall("dup-two", { cwd: target, session: "duplicate" }),
   ] });
-  assert.match(JSON.stringify(toolResult(duplicate)), /same persistent session/);
+  assert.match(toolResult(duplicate).content[0].text, /same persistent session[\s\S]*Use different session handles or combine the prompts/);
   assert.equal(jsonl(fixture.log).filter(record => record.kind === "process").length, before);
   results(await second.prompt({ tag: "unrelated", calls: [childCall("unrelated-child", { cwd: target, session: "unrelated" })] }));
   assert.equal(fs.existsSync(lockPath), true, "unrelated session runs without releasing the owner's lock");
@@ -712,7 +713,7 @@ test("current parents share the corrected lock and release it after cancellation
   fs.mkdirSync(lockPath);
   fs.writeFileSync(path.join(lockPath, "owner.json"), JSON.stringify({ updatedAt: "2000-01-01T00:00:00.000Z" }));
   const stale = await second.prompt({ tag: "stale-lock", calls: [childCall("stale-cannot-run", { cwd: target, session: "shared" })] });
-  assert.match(JSON.stringify(toolResult(stale)), /appears stale/);
+  assert.match(toolResult(stale).content[0].text, /appears stale.*If no subagent is running.*remove this lock directory and retry/);
   assert.ok(JSON.stringify(toolResult(stale)).includes(lockPath));
   assert.equal(fs.existsSync(lockPath), true, "stale locks are not removed automatically");
   await first.close();
@@ -781,7 +782,7 @@ test("real owner launches pin private resolution across cwd, continuations, and 
   ] })] }));
   const observation = fixture.observation("owner-first");
   assert.match(observation.systemPrompt, /Owner instructions selected-project/);
-  assert.match(observation.systemPrompt, /\*\*analyst\*\* \(local to worker\): Private analyst selected-project/);
+  assert.match(observation.systemPrompt, /\*\*analyst\*\* \(local to worker\) \(persistent\): Private analyst selected-project/);
   assert.doesNotMatch(observation.systemPrompt, /wrong-target|Ordinary global analyst/);
   assert.equal(JSON.parse(observation.ownerContext).filePath, fs.realpathSync(path.join(projectAgents, "worker.md")));
   const nested = observedTool(fixture, "owner-first");
@@ -873,12 +874,12 @@ test("real local identities isolate equal owner names and preserve denial, cycle
 
   const cyclic = fixture.start({ rootId: "cyclic-root", envOverrides: { PI_SUBAGENT_OWNER_CONTEXT: ownerContext, PI_SUBAGENT_STACK: JSON.stringify([identities[0]]) } });
   const cycle = await cyclic.prompt({ tag: "local-cycle", calls: [localCall("analyst", "cyclic-local")] });
-  assert.match(JSON.stringify(nestedTool({ messages: cycle.messages })), /delegation cycle detected/);
+  assert.match(nestedTool(cycle).content[0].text, /delegation cycle detected[\s\S]*Choose an agent outside this stack/);
 
   const shallow = fixture.start({ rootId: "shallow-root", envOverrides: { PI_SUBAGENT_MAX_DEPTH: "2" } });
   results(await shallow.prompt({ tag: "depth-root", calls: [own("worker", "depth-owner", "depth-local")] }));
   assert.equal(fixture.observation("depth-local").tools.includes("subagent"), false);
-  assert.doesNotMatch(fixture.observation("depth-local").systemPrompt, /## Available Subagents/);
+  assert.doesNotMatch(fixture.observation("depth-local").systemPrompt, /<subagents>/);
 
   for (const [tag, context] of [["malformed", "{}"], ["changed", ownerContext]]) {
     if (tag === "changed") fs.appendFileSync(path.join(agents, "worker.md"), "Changed since launch.\n");
