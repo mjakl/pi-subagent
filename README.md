@@ -47,7 +47,8 @@ name: review
 description: Review a diff for correctness and missing test coverage.
 thinking: high
 tools: read,grep,find,ls
-sessionPreference: ephemeral
+sessionPreference: either
+sessionHint: Use a named session to recheck findings after a fix.
 ---
 Trace each changed behavior to a test. Report concrete risks first,
 cite files and lines, and distinguish confirmed problems from suggestions.
@@ -117,7 +118,7 @@ Only `lead` sees this `analyst`; other agents keep their usual catalogs. Workers
 
 Use a flat `<file>.md` or a folder `<dir>/agent.md` with an optional `<dir>/skills/`. Both formats use the same frontmatter. The required `name`, not the filename or folder name, is the call name.
 
-- **User agents:** `~/.pi/agent/agents/`, or `$PI_CODING_AGENT_DIR/agents/` when configured. Discovery and starter creation use Pi's interpretation of the config directory, including supported `~` expansion. Older misplaced files under a project-local literal `~/` are neither imported nor migrated.
+- **User agents:** `~/.pi/agent/agents/`, or `$PI_CODING_AGENT_DIR/agents/` when configured.
 - **Project agents:** the nearest `.pi/agents/` walking up from the working directory. These definitions are repository-controlled and execute like user agents. **Explicit project trust is required**, either recorded in Pi's trust store or supplied with `--approve`. Implicit or session-only trust does not enable them.
 
 | If valid definitions have the same `name`… | Which one runs? |
@@ -136,7 +137,7 @@ Collisions are resolved within each directory first. Invalid definitions don't c
 | --- | --- | --- | --- |
 | `name` | Yes | — | Agent identifier used in tool calls. |
 | `description` | Yes | — | What the agent does; shown to the main agent. |
-| `model` | No | Parent's current Pi model | Sets the default model for this agent. A per-call `model` overrides it. Supports provider-prefixed values such as `anthropic/claude-3-5-sonnet`. |
+| `model` | No | Parent's current Pi model | Sets the default model for this agent. A per-call `model` overrides it. Supports provider-prefixed values such as `anthropic/claude-sonnet-4`. |
 | `thinking` | No | Startup `--thinking` or child Pi default/session setting | Sets the agent's default thinking level. A per-call `thinking` overrides it. |
 | `inactivityTimeout` | No | No inactivity timeout | Positive integer seconds, up to 2,147,483, that a child may produce no RPC stdout activity before its process tree is terminated. A per-call value overrides this default. |
 | `tools` | No | Parent/default Pi tools | Comma-separated list or array of tool names to enable for this agent. Omitted or empty values inherit the parent configuration. |
@@ -232,6 +233,8 @@ The main agent receives a concise text summary for each subagent call. Tool call
 ### Agent Skill Directories
 
 Discovery inspects only direct entries in an `agents/` directory: regular `*.md` files and directories containing a file named exactly `agent.md` (lowercase). Both formats may be symlinked, as may the definition file and `skills/` inside a folder. Broken links and directories without `agent.md` are ignored. Discovery does not recurse into nested agent definitions.
+
+Discovery and starter creation use Pi's interpretation of the config directory, including supported `~` expansion. Older misplaced files under a project-local literal `~/` are neither imported nor migrated.
 
 Only a folder definition can attach its adjacent `skills/`. A flat agent never attaches `agents/skills/`, and inline `subagents:` workers do not inherit their owner's bundle. At launch the runner adds `--skill <absolute-path>` after inherited resource flags if the directory still exists. It does **not** disable normal discovery: Pi loads discovered global/project skills first, so a same-named bundled skill does not shadow them. A parent's explicit `--no-skills` remains in effect for discovery; Pi still loads explicit `--skill` paths, including the bundle.
 
