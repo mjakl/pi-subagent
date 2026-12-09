@@ -1,13 +1,14 @@
 /**
  * Agent discovery and configuration.
  *
- * Agents are Markdown files with YAML frontmatter that define name, description,
+ * Agents are flat Markdown files or folders with agent.md and optional skills/.
+ * Both use Markdown files with YAML frontmatter that define name, description,
  * optional model/tools/session guidance, and a system prompt body.
  *
  * Lookup locations:
- *   - User agents:    ~/.pi/agent/agents/*.md by default, or
- *                     $PI_CODING_AGENT_DIR/agents/*.md when the env var is set
- *   - Project agents: .pi/agents/*.md  (walks up from cwd)
+ *   - User agents:    ~/.pi/agent/agents/ by default, or
+ *                     $PI_CODING_AGENT_DIR/agents/ when the env var is set
+ *   - Project agents: .pi/agents/  (walks up from cwd)
  */
 
 import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
@@ -31,6 +32,8 @@ export interface AgentConfig {
 	systemPrompt: string;
 	source: "user" | "project";
 	filePath: string;
+	/** Explicit resource path belonging only to this folder definition. */
+	skillsDir?: string;
 	/** Direct workers are never included in ordinary discovery. */
 	subagents?: AgentConfig[];
 	ownerContext?: OwnerContext;
@@ -136,7 +139,7 @@ Keep the response concise, structured, and optimized for agent handoff.
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-function isDirectory(p: string): boolean {
+export function isDirectory(p: string): boolean {
 	try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
@@ -365,23 +368,62 @@ export function discoverEffectiveAgentsWithStarter(
 	return result;
 }
 
-/** Load all agent definitions from a directory. */
-function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentConfig[] {
-	if (!fs.existsSync(dir)) return [];
+function isFile(p: string): boolean {
+	try { return fs.statSync(p).isFile(); } catch { return false; }
+}
 
-	let entries: fs.Dirent[];
-	try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
-	entries.sort((a, b) => a.name.localeCompare(b.name));
+function directoryEntries(dir: string): string[] {
+	try { return fs.readdirSync(dir); } catch { return []; }
+}
 
-	const agents: AgentConfig[] = [];
-	for (const entry of entries) {
-		if (!entry.name.endsWith(".md")) continue;
-		if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+const discoveryWarnings = new Set<string>();
+function warnOnce(message: string): void {
+	if (discoveryWarnings.has(message)) return;
+	discoveryWarnings.add(message);
+	console.warn(`[pi-subagent] ${message}`);
+}
 
-		const agent = parseAgentFile(path.join(dir, entry.name), source);
-		if (agent) agents.push(agent);
+function loadFolderAgent(dir: string, source: AgentConfig["source"]): AgentConfig | null {
+	const file = path.join(dir, "agent.md");
+	// Require the exact spelling even on case-insensitive filesystems.
+	if (!isFile(file) || !directoryEntries(dir).includes("agent.md")) return null;
+	const agent = parseAgentFile(file, source);
+	if (!agent) return null;
+	const skillsDir = path.resolve(dir, "skills");
+	if (isDirectory(skillsDir)) {
+		agent.skillsDir = skillsDir;
+		if (agent.noTools || (agent.tools?.length && !agent.tools.some(tool => tool === "read" || tool === "bash"))) {
+			warnOnce(`Agent "${agent.name}" in "${file}" bundles skills, but Pi omits skills without a read or bash tool.`);
+		}
 	}
-	return agents;
+	return agent;
+}
+
+/** Resolve collisions within this directory before merging scopes. */
+function loadAgentsFromDir(dir: string, source: AgentConfig["source"]): AgentConfig[] {
+	const folders: AgentConfig[] = [];
+	const flat: AgentConfig[] = [];
+	for (const name of directoryEntries(dir).sort()) {
+		const entry = path.join(dir, name);
+		if (isDirectory(entry)) {
+			const agent = loadFolderAgent(entry, source);
+			if (agent) folders.push(agent);
+		} else if (name.endsWith(".md") && isFile(entry)) {
+			const agent = parseAgentFile(entry, source);
+			if (agent) flat.push(agent);
+		}
+	}
+
+	const winners = new Map<string, AgentConfig>();
+	for (const agent of [...folders, ...flat]) {
+		const winner = winners.get(agent.name);
+		if (winner) {
+			warnOnce(`Agent name collision for "${agent.name}": "${winner.filePath}" wins; skipping "${agent.filePath}".`);
+		} else {
+			winners.set(agent.name, agent);
+		}
+	}
+	return Array.from(winners.values());
 }
 
 function mergeAgents(...groups: AgentConfig[][]): AgentConfig[] {
