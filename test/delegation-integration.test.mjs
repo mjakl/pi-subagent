@@ -190,12 +190,13 @@ function setup(t, { workerThinking } = {}) {
   return {
     dir, cwd, agentDir, sessionDir, tmp, log,
     start({ rootOnly = false, rootId = "delegation-test-root", launchPayload, thinking, model = "deterministic", cli,
-      launchCwd = cwd, storage = sessionDir, envOverrides = {}, resumeFile, packageDir,
+      launchCwd = cwd, storage = sessionDir, envOverrides = {}, resumeFile, packageDir, withBuiltinTools = false, skills = [], discoverSkills = false,
     } = {}) {
       const launchEnv = { ...env, ...envOverrides };
       if (launchPayload) launchEnv.PI_SUBAGENT_DELEGATION = JSON.stringify(launchPayload);
       const client = new Rpc(launchCwd, launchEnv, [
-        "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-builtin-tools",
+        "--no-extensions", ...(discoverSkills ? [] : ["--no-skills"]), "--no-prompt-templates", "--no-themes", "--no-context-files",
+        ...(withBuiltinTools ? [] : ["--no-builtin-tools"]), ...skills.flatMap(dir => ["--skill", dir]),
         "--extension", provider,
         "--extension", packageDir ?? (rootOnly ? path.join(root, "test/fixtures/delegation-root-only.ts") : path.join(root, "index.ts")),
         // In these cases only runner.ts should load the helper in the child.
@@ -223,6 +224,58 @@ test("a tools-scoped worker does not receive the parent's delegation catalog", a
   results(await rpc.prompt({ tag: "parent", calls: [childCall("scoped-worker")] }));
   assert.match(fixture.observation("parent").systemPrompt, /<subagents>/);
   assert.doesNotMatch(fixture.observation("scoped-worker").systemPrompt, /<subagents>/);
+});
+
+function writeSkill(dir, name, body) {
+  const file = path.join(dir, name, "SKILL.md");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `---\nname: ${name}\ndescription: Check the design.\n---\n${body}\n`);
+  return file;
+}
+
+test("real Pi reads a bundled skill on demand without passing it to a grandchild", async t => {
+  const fixture = setup(t);
+  const ux = path.join(fixture.agentDir, "agents", "ux");
+  const bundle = path.join(ux, "skills");
+  const shared = path.join(fixture.dir, "shared");
+  writeSkill(bundle, "ux-check", "Check for a visible focus ring.");
+  writeSkill(shared, "shared-check", "Shared instructions.");
+  fs.writeFileSync(path.join(ux, "agent.md"), "---\nname: ux\ndescription: Design reviewer\ntools: read,subagent\n---\nReview the design.\n");
+  const rpc = fixture.start({ withBuiltinTools: true, skills: [shared] });
+  results(await rpc.prompt({ tag: "root", calls: [localCall("ux", "designer", {}, {
+    readSkill: "ux-check", calls: [childCall("grandchild", { agent: "leaf" })],
+  })] }));
+  const owner = fixture.observation("designer");
+  assert.match(owner.systemPrompt, /<available_skills>[\s\S]*<name>ux-check<\/name>/);
+  assert.doesNotMatch(owner.systemPrompt, /visible focus ring/);
+  assert.equal(owner.skillsDir, bundle);
+  const afterRead = jsonl(fixture.log).find(record => record.tag === "designer" && record.contextMessages?.at(-1)?.toolName === "read");
+  assert.ok(afterRead, "owner called Pi's read tool");
+  assert.match(JSON.stringify(afterRead.contextMessages.at(-1).content), /visible focus ring/);
+  for (const tag of ["root", "grandchild"]) {
+    const other = fixture.observation(tag);
+    assert.match(other.systemPrompt, /<name>shared-check<\/name>/);
+    assert.doesNotMatch(other.systemPrompt, /ux-check/);
+    assert.equal(other.skillsDir, null);
+    assert.ok(other.argv.includes("--no-skills"));
+    assert.ok(!other.argv.includes(bundle));
+  }
+});
+
+test("real Pi keeps discovered skills ahead of same-named bundled skills", async t => {
+  const fixture = setup(t);
+  const folder = path.join(fixture.agentDir, "agents", "ux");
+  const bundle = path.join(folder, "skills");
+  const userSkill = writeSkill(path.join(fixture.agentDir, "skills"), "same-name", "User instructions.");
+  const bundledSkill = writeSkill(bundle, "same-name", "Bundled instructions.");
+  writeSkill(bundle, "bundle-only", "Private instructions.");
+  fs.writeFileSync(path.join(folder, "agent.md"), "---\nname: ux\ndescription: Design reviewer\ntools: read\n---\nReview the design.");
+  const rpc = fixture.start({ withBuiltinTools: true, discoverSkills: true });
+  results(await rpc.prompt({ tag: "root", calls: [childCall("designer", { agent: "ux" })] }));
+  const { systemPrompt } = fixture.observation("designer");
+  assert.match(systemPrompt, /<name>bundle-only<\/name>/);
+  assert.ok(systemPrompt.includes(`<location>${userSkill}</location>`));
+  assert.ok(!systemPrompt.includes(bundledSkill));
 });
 
 test("real Pi loads the package manifest and continues a named child after parent restart", { timeout: 120_000 }, async (t) => {

@@ -16,9 +16,10 @@ import {
   getPackageDir,
   truncateTail,
 } from "@earendil-works/pi-coding-agent";
-import { type AgentConfig, OWNER_CONTEXT_ENV, agentIdentity } from "./agents.ts";
+import { type AgentConfig, OWNER_CONTEXT_ENV, agentIdentity, isDirectory } from "./agents.ts";
 import { DELEGATION_ENV, type DelegationMetadata } from "./delegation-metadata.ts";
 import {
+  AGENT_SKILLS_DIR_ENV,
   getInheritedProjectTrustArgs,
   parseInheritedCliArgs,
   selectInheritedPiArgv,
@@ -217,6 +218,10 @@ export function buildModelArgs(
   ];
 }
 
+function launchSkillsDir(agent: AgentConfig): string | null {
+  return agent.skillsDir && isDirectory(agent.skillsDir) ? path.resolve(agent.skillsDir) : null;
+}
+
 export function buildPiArgs(
   agent: AgentConfig,
   systemPromptPath: string | null,
@@ -229,6 +234,7 @@ export function buildPiArgs(
   parentModel?: ParentModel,
   inheritProjectApproval = true,
   callThinking?: CallThinkingLevel,
+  skillsDir = launchSkillsDir(agent),
 ): string[] {
   const projectTrustArgs = getInheritedProjectTrustArgs(
     inheritedCliArgs.projectTrustOverride,
@@ -237,6 +243,7 @@ export function buildPiArgs(
   const args: string[] = [
     ...inheritedCliArgs.extensionArgs,
     ...inheritedCliArgs.alwaysProxy,
+    ...(skillsDir ? ["--skill", skillsDir] : []),
     ...projectTrustArgs,
   ];
 
@@ -490,6 +497,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
       parentSessionTmpPath = tmp.filePath;
     }
 
+    // Freeze the attachment once so argv and its inheritance marker agree.
+    const skillsDir = launchSkillsDir(agent);
     const piArgs = buildPiArgs(
       agent,
       promptTmpPath,
@@ -502,6 +511,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
       parentModel,
       isSameWorkingDirectory(callCwd ?? cwd, cwd),
       callThinking,
+      skillsDir,
     );
 
     const delegation: DelegationMetadata | undefined = session?.created ? {
@@ -525,6 +535,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
         env: {
           ...process.env,
           // Every launch replaces the caller's private catalog, including continuations.
+          [AGENT_SKILLS_DIR_ENV]: skillsDir ?? undefined,
           [OWNER_CONTEXT_ENV]: agent.ownerContext ? JSON.stringify(agent.ownerContext) : undefined,
           PI_SUBAGENT_DENY_AGENTS: deniedAgentNames === undefined
             ? process.env.PI_SUBAGENT_DENY_AGENTS

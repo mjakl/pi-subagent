@@ -57,6 +57,7 @@ export default function (pi: ExtensionAPI) {
             .filter((block) => block.type === "text").map((block) => block.text).join("");
           const plan = JSON.parse(text);
           const file = ctx.sessionManager.getSessionFile();
+          const systemPrompt = getCurrentSystemPrompt(context.messages);
           log({
             kind: "request",
             tag: plan.tag,
@@ -71,7 +72,8 @@ export default function (pi: ExtensionAPI) {
             entries: ctx.sessionManager.getEntries(),
             contextMessages: context.messages,
             tools: pi.getAllTools().map((tool) => tool.name),
-            systemPrompt: getCurrentSystemPrompt(context.messages),
+            systemPrompt,
+            skillsDir: process.env.PI_SUBAGENT_AGENT_SKILLS_DIR ?? null,
             ownerContext: process.env.PI_SUBAGENT_OWNER_CONTEXT ?? null,
             stack: process.env.PI_SUBAGENT_STACK ?? "[]",
             depth: process.env.PI_SUBAGENT_DEPTH ?? "0",
@@ -81,12 +83,20 @@ export default function (pi: ExtensionAPI) {
           });
           if (plan.delayMs) await delay(plan.delayMs, undefined, { signal: options?.signal });
           stream.push({ type: "start", partial: output });
-          if (context.messages.at(-1)?.role === "user" && plan.calls) {
+          const last = context.messages.at(-1);
+          const readSkill = last?.role === "user" && plan.readSkill;
+          const delegate = plan.calls && (last?.role === "user" || (last?.role === "toolResult" && last.toolName === "read"));
+          if (readSkill || delegate) {
+            // Look up the location in Pi's actual catalog rather than supplying a fixture path.
+            const skill = readSkill && systemPrompt?.split("<skill>").slice(1)
+              .find(entry => entry.includes(`<name>${plan.readSkill}</name>`));
+            const location = skill && /<location>([^<]+)<\/location>/.exec(skill)?.[1];
+            if (readSkill && !location) throw new Error(`Missing skill: ${plan.readSkill}`);
             const toolCall = {
               type: "toolCall" as const,
-              id: `delegate-${plan.tag}`,
-              name: "subagent",
-              arguments: { calls: plan.calls },
+              id: `${readSkill ? "read" : "delegate"}-${plan.tag}`,
+              name: readSkill ? "read" : "subagent",
+              arguments: readSkill ? { path: location } : { calls: plan.calls },
             };
             output.content.push(toolCall);
             output.stopReason = "toolUse";
