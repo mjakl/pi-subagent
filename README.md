@@ -1,131 +1,158 @@
 # Pi Subagent
 
-**Delegate prompts to specialized Pi subagents, optionally continuing named subagent sessions.**
-
-There are many subagent extensions for Pi; this one is mine.
-
-## User Guide
-
-### Why Pi Subagent
-
-**Specialization** — Use tailored agents for review, research, testing, documentation, exploration, and other focused work.
-
-**Flexible Context** — Let specialists start fresh, or give them the current conversation when that helps.
-
-**Named Continuation** — Continue the same specialist conversation later for multi-step work.
-
-**Parallel Execution** — Let the main agent ask multiple specialists at the same time.
-
-**Small Surface Area** — Install the extension, define agents as Markdown, and let the main Pi agent handle delegation.
-
-### Features
-
-- **Auto-Discovery** — Agents are found at startup and listed in the main agent's system prompt.
-- **Unified Delegation** — One extension handles one specialist call or many parallel calls.
-- **Named Persistent Sessions** — Continue specialist subagents across multiple turns when useful.
-- **Agent Session Guidance** — Agent definitions can advise when persistent or ephemeral calls fit best.
-- **Parent-Local Workers** — Define private direct workers inline, visible only when their owner is launched.
-- **Context Control** — Subagents start fresh by default; explicit parent snapshot cloning remains available for exceptional cases.
-- **Inactivity Watchdog** — Stop silent child runs while allowing active RPC streams to continue.
-- **Depth + Cycle Guards** — Prevent runaway recursive delegation.
-- **Streaming Updates** — Watch progress in real time.
-- **Rich TUI Rendering** — Collapsed/expanded views with usage stats, tool calls, markdown output, and session metadata.
-
-### Install
-
-pi-subagent 4.x supports Pi 1.x, starting at **Pi 1.0.0**. The npm peer ranges let Pi supply its own packages; they do not declare support for older hosts. See the [changelog](CHANGELOG.md) for the breaking change.
-
-If you still use Pi 0.87.1 through the end of the 0.x series, pin pi-subagent to the last release that supports those hosts:
-
-```bash
-pi install npm:@mjakl/pi-subagent@3.1.0
-```
-
-#### Option 1: Install from npm (recommended)
+Turn Pi into a team. Give specialists their own models, tools, private skills, and memory. Ask one question and let them investigate in parallel, each in its own Pi process.
 
 ```bash
 pi install npm:@mjakl/pi-subagent
 ```
 
-#### Option 2: Install via git
+Requires **Pi 1.x (1.0 or later)**. Start Pi and ask it to explore your codebase. If you have no agents yet, the extension creates a read-only `explore` agent on first run. No configuration or tool-call syntax needed.
 
-```bash
-pi install git:github.com/mjakl/pi-subagent
+```text
+~/.pi/agent/agents/
+├── explore.md                  # starter
+├── review.md                   # flat specialist
+└── ux/
+    ├── agent.md                # same Markdown format
+    └── skills/                 # only ux sees these in its skill catalog
+        └── design-review/SKILL.md
+
+my-project/.pi/agents/
+└── review.md                   # trusted project overrides user review
 ```
 
-#### Option 3: Manual Installation
+## What you get
 
-Clone this repository to your Pi extensions directory:
+| Capability | Outcome |
+| --- | --- |
+| **[Folder agents with private skills](#a-folder-agent-with-private-skills)** | Bundle a specialist's playbooks beside its prompt; load them on demand without extra frontmatter. |
+| **[Parallel fan-out](#parallel-fan-out-and-follow-up)** | Send 1–8 assignments in one call, each in an isolated process, up to four running at once. |
+| **[Named sessions](#named-session-semantics)** | Pick up a specialist's investigation later; cross-process locks protect its history. |
+| **[Parent-local workers](#parent-local-workers-experimental)** (experimental) | Give a lead agent private helpers without adding names to everyone else's catalog. |
+| **[Models, thinking, and tools](#frontmatter-fields)** | Set a tool allowlist per agent; choose model and thinking defaults or override either per call. |
+| **[Inactivity watchdog](#liveness-timeouts)** | Stop a silent child's process tree without cutting short an active investigation. |
+| **[Delegation guards](#delegation-guards)** | Require project trust, bound depth, prevent cycles, and deny specific agent names. |
+| **[Streaming TUI](#result-format)** | Watch live progress; expand a call for usage, tool calls, output, and session details. |
+| **[Delegation metadata](#delegation-metadata)** | Let external UIs such as `web-pi` trace a named session to its parent using a versioned record. |
 
-```bash
-cd ~/.pi/agent/extensions
-git clone https://github.com/mjakl/pi-subagent.git
-cd pi-subagent
-npm install
+## See it in action
+
+### A specialist in 10 lines
+
+Save this as `review.md` in your agents directory. Pi uses the description to choose the reviewer; the Markdown body tells the reviewer what to do.
+
+```markdown
+---
+name: review
+description: Review a diff for correctness and missing test coverage.
+thinking: high
+tools: read,grep,find,ls
+sessionPreference: either
+sessionHint: Use a named session to recheck findings after a fix.
+---
+Trace each changed behavior to a test. Report concrete risks first,
+cite files and lines, and distinguish confirmed problems from suggestions.
 ```
 
-### Upgrade existing installations
+### A folder agent with private skills
 
-For pi-subagent 4.x, upgrade Pi to at least 1.0.0 before loading the new extension.
+```text
+ux/
+├── agent.md
+└── skills/
+    └── design-review/SKILL.md
+```
 
-Version 3.1.0 corrected where named-session locks are stored. If upgrading from before 3.1.0:
+`ux/agent.md`:
 
-1. Finish or cancel affected delegations and wait for their child processes to exit.
-2. While idle, restart or reload all affected parent Pi runtimes, including terminal, RPC, and SDK hosts, so they load the new extension before any new delegations.
-3. Do not let old and new extension versions access the same persistent child session concurrently. Upgrading Pi alone does not replace extension code already loaded in a running process.
+```markdown
+---
+name: ux
+description: Review user flows for accessibility and interaction gaps.
+tools: read,grep,find,ls
+---
+Use the design-review skill when reviewing a changed interaction.
+```
 
-No session migration is needed. Existing session files, IDs, names, and history stay in place. The extension does not automatically delete stale locks; remove a reported stale lock only after confirming its child is no longer running.
+- **No new frontmatter.** Put a normal Pi skill under `skills/`; only `ux` gets that directory in its catalog. This is workflow visibility, not an OS security boundary.
+- **Additive.** `ux` keeps the skills Pi already discovers. Bundling a skill does not replace global or project skills.
+- **On demand.** Pi lists the name, description, and location in `<available_skills>`. The model reads `SKILL.md` when relevant; the instructions don't occupy prompt space before then.
 
-### Using Pi Subagent
+### Parallel fan-out and follow-up
 
-Once installed, use Pi normally. Ask the main agent for work that benefits from a specialist, such as "review this diff" or "find where authentication is implemented." The main agent decides when to delegate, runs the subagent, and folds the result back into your conversation.
+> Have `review` check the checkout diff for regressions and `ux` check the new flow. Work in parallel. Keep the review thread as `checkout-review`.
 
-You do not need to call `subagent`, write JSON, or interact with tools directly.
+```text
+2/2 succeeded
 
-What to expect:
+[1: review session=checkout-review] completed:
+The retry path can submit the same order twice; add a double-click test.
 
-- Delegated work appears in the TUI with streaming progress and expandable details.
-- Each subagent runs in its own isolated `pi` process.
-- If you have no agents yet, `pi-subagent` creates a starter `explore` agent automatically.
-- Customize agents only when you want different or additional specialists.
+[2: ux] completed:
+Focus stays on the disabled submit button instead of moving to the error.
+```
 
-### Customizing Subagents
+After a fix: “Continue `checkout-review` with `review` and check the retry path again.” The reviewer sees its earlier findings in the same named session.
 
-pi-subagent works out of the box — on first run it creates a starter `explore` agent for you. Customize it only if you want different or additional specialists.
+### Parent-local workers (Experimental)
 
-Subagents are defined as Markdown files with YAML frontmatter.
+```markdown
+---
+name: lead
+description: Coordinate a review and weigh the findings.
+tools: read,subagent
+subagents:
+  analyst:
+    description: Trace one correctness question.
+    tools: read,grep,find,ls
+    systemPrompt: Return evidence with paths and line numbers.
+---
+Delegate bounded questions to analyst, then assess the evidence yourself.
+```
 
-**User agents:** `~/.pi/agent/agents/*.md` by default, or `$PI_CODING_AGENT_DIR/agents/*.md` when `PI_CODING_AGENT_DIR` is set. Discovery and starter creation use Pi's configuration-directory interpretation, including supported `~` expansion. Files mistakenly created under a project-local literal `~/` directory by older versions are left untouched and are not imported or migrated.
+Only `lead` sees this `analyst`; other agents keep their usual catalogs. Workers don't implicitly copy their owner's settings or skills; see the [full inline worker contract](#parent-local-inline-workers).
 
-**Project agents:** `.pi/agents/*.md`.
+## User Guide
 
-Project agents win on name conflicts, but only after explicit project trust recorded in Pi's trust store or supplied with `--approve`. Implicit or session-only trust does not enable them. They are repo-controlled configuration and execute like user agents.
+### Defining agents
 
-#### Starter Agent
+Use a flat `<file>.md` or a folder `<dir>/agent.md` with an optional `<dir>/skills/`. Both formats use the same frontmatter. The required `name`, not the filename or folder name, is the call name.
 
-If no user or project subagents can be found, `pi-subagent` creates a starter user agent named `explore` in the active user agents directory:
+- **User agents:** `~/.pi/agent/agents/`, or `$PI_CODING_AGENT_DIR/agents/` when configured.
+- **Project agents:** the nearest `.pi/agents/` walking up from the working directory. These definitions are repository-controlled and execute like user agents. **Explicit project trust is required**, either recorded in Pi's trust store or supplied with `--approve`. Implicit or session-only trust does not enable them.
 
-- `~/.pi/agent/agents/explore.md` by default
-- `$PI_CODING_AGENT_DIR/agents/explore.md` when `PI_CODING_AGENT_DIR` is set
+| If valid definitions have the same `name`… | Which one runs? |
+| --- | --- |
+| In a trusted project and the user directory | Project wins, regardless of format. |
+| In one directory, folder vs. flat | Folder wins; a warning identifies both paths. |
+| In one directory, both flat or both folders | First entry name in code-unit order wins; a warning identifies both paths. |
 
-The starter is read-only (`read`, `grep`, `find`, `ls`) and is meant for focused codebase exploration. It includes an advisory preference for topic-specific persistent sessions so follow-up exploration can reuse context. Existing files are never overwritten.
+Collisions are resolved within each directory first. Invalid definitions don't compete; repeated discovery doesn't repeat a collision warning.
 
-#### Example Agents
+**Starter agent.** If discovery finds no agents, Pi Subagent creates `explore.md` in the active user agents directory, without overwriting existing files. It uses `read`, `grep`, `find`, and `ls` and recommends topic-specific sessions for follow-up exploration. A lone folder agent is enough to suppress starter creation.
 
-Small, focused definitions work best. The `description` helps the main agent choose a subagent; the Markdown body is the subagent's extra system prompt.
+### Frontmatter Fields
 
-##### oracle (packaged example)
+| Field | Required | Default | Description |
+| --- | --- | --- | --- |
+| `name` | Yes | — | Agent identifier used in tool calls. |
+| `description` | Yes | — | What the agent does; shown to the main agent. |
+| `model` | No | Parent's current Pi model | Sets the default model for this agent. A per-call `model` overrides it. Supports provider-prefixed values such as `anthropic/claude-sonnet-4`. |
+| `thinking` | No | Startup `--thinking` or child Pi default/session setting | Sets the agent's default thinking level. A per-call `thinking` overrides it. |
+| `inactivityTimeout` | No | No inactivity timeout | Positive integer seconds, up to 2,147,483, that a child may produce no RPC stdout activity before its process tree is terminated. A per-call value overrides this default. |
+| `tools` | No | Parent/default Pi tools | Comma-separated list or array of tool names to enable for this agent. Omitted or empty values inherit the parent configuration. |
+| `noTools` | No | `false` | Set to `true` to disable all built-in, extension, and custom tools for this agent. |
+| `sessionPreference` | No | — | Advisory machine-readable hint for the main agent. One of `ephemeral`, `persistent`, or `either`. |
+| `sessionHint` | No | — | Advisory free-form guidance shown to the main agent when choosing whether to pass `session`. |
+| `subagents` | No | — | Map of direct parent-local workers. See the [inline schema](#parent-local-inline-workers). |
 
-The repository and npm package include [`agents/oracle.md`](agents/oracle.md) as a full-featured reference definition. It demonstrates:
+The body is appended to Pi's default system prompt. Agent files are reread at delegation time, including named continuations. `noTools: true` takes precedence over `tools`; an allowlist may include extension tools. Session preferences and hints never create, require, or name a session. `sessionHint` works alone; it does not imply a `sessionPreference`.
 
-- a provider-prefixed default `model` and elevated `thinking` level;
-- an explicit tool allowlist;
-- a 10-minute inactivity watchdog default;
-- advisory `sessionPreference` and `sessionHint` guidance for choosing between independent and continued discussions.
+**Built-in tools:** Pi enables `read`, `bash`, `edit`, and `write` by default. Optional built-ins include `grep` (search contents), `find` (glob paths), and `ls` (list directories). Try `tools: read,find,ls,grep` for a read-only agent, or `noTools: true` for no tools at all.
 
-The package does **not** install or activate this agent automatically. Agent definitions can select models and tools, so copy examples into your user or project agents directory only after reviewing them. Adjust or remove the example's `model` if it is not available in your Pi configuration.
+### Packaged example: oracle
 
-From a repository checkout, install the example as a user agent with:
+[`agents/oracle.md`](agents/oracle.md) is a product advisor with a provider-qualified model, high thinking, a tool allowlist, a ten-minute inactivity watchdog, and session guidance. It ships in the repository and npm package but is **not activated automatically**. Review it and adjust or remove `model` if unavailable in your Pi configuration. To copy it from a checkout:
 
 ```bash
 agents_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/agents"
@@ -133,88 +160,96 @@ mkdir -p "$agents_dir"
 cp agents/oracle.md "$agents_dir/oracle.md"
 ```
 
-##### explore
+## Install
 
-A good default for fast codebase reconnaissance. It prefers named sessions because exploration often has follow-up questions.
+Pi Subagent 4.x supports Pi 1.x starting at **1.0.0**. Its peer ranges let Pi supply its own packages; they do not declare support for older hosts. See the [changelog](CHANGELOG.md).
 
-```markdown
----
-name: explore
-description: Codebase exploration specialist for focused searches and evidence-backed summaries.
-tools: read,grep,find,ls
-sessionPreference: persistent
-sessionHint: Prefer a topic-specific named session for iterative codebase exploration, e.g. session="explore-auth". Use ephemeral calls for one-off or parallel independent searches.
----
+- **npm** (recommended): `pi install npm:@mjakl/pi-subagent`
+- **Git:** `pi install git:github.com/mjakl/pi-subagent`
 
-You are a codebase exploration specialist. Find the relevant files, symbols, and tests for the request. Return concise findings with file paths and line references.
+**Manual:** clone into the active Pi extensions directory and install dependencies:
+
+```bash
+extensions="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions"
+mkdir -p "$extensions"
+cd "$extensions"
+git clone https://github.com/mjakl/pi-subagent.git
+cd pi-subagent
+npm install
 ```
 
-##### review
+<details>
+<summary>Still on Pi 0.x?</summary>
 
-A useful complement to `explore`: stateless by default, judgment-oriented, and configured for deeper reasoning.
+For Pi 0.87.1 through the end of the 0.x series, pin the last compatible release:
 
-```markdown
----
-name: review
-description: Pragmatic code reviewer for correctness, regression risk, test coverage, and maintainability.
-thinking: high
-sessionPreference: ephemeral
-sessionHint: Use ephemeral calls for independent reviews; use a named session only when continuing the same review thread.
----
-
-You review code changes. Focus on substantive issues, cite files and lines, and distinguish confirmed problems from suggestions. Keep the report concise.
+```bash
+pi install npm:@mjakl/pi-subagent@3.1.0
 ```
 
-#### Frontmatter Fields
+</details>
 
-| Field | Required | Default | Description |
-| --- | --- | --- | --- |
-| `name` | Yes | — | Agent identifier used in tool calls. |
-| `description` | Yes | — | What the agent does; shown to the main agent. |
-| `model` | No | Parent's current Pi model | Sets the default model for this agent. A per-call `model` overrides it. Supports provider-prefixed values such as `anthropic/claude-3-5-sonnet`. |
-| `thinking` | No | Startup `--thinking` or child Pi default/session setting | Sets the agent's default thinking level. A per-call `thinking` overrides it. |
-| `inactivityTimeout` | No | No inactivity timeout | Positive integer seconds, up to 2,147,483, that a child may produce no RPC stdout activity before its process tree is terminated. A per-call value overrides this default. |
-| `tools` | No | Parent/default Pi tools | Comma-separated allowlist of tool names to enable for this agent. Omitted or empty values inherit the parent configuration. |
-| `noTools` | No | `false` | Set to `true` to disable all built-in, extension, and custom tools for this agent. |
-| `sessionPreference` | No | — | Advisory machine-readable hint for the main agent. One of `ephemeral`, `persistent`, or `either`. |
-| `sessionHint` | No | — | Advisory free-form guidance shown to the main agent when choosing whether to pass `session`. |
-| `subagents` | No | — | Map of direct parent-local workers. See below for the inline schema. |
+### Upgrade existing installations
 
-Notes:
+Upgrade Pi to at least 1.0.0 before loading Pi Subagent 4.x.
 
-- Agent `model` is a default for that agent, not a lock. A `model` supplied in a subagent call wins.
-- `tools` is passed to Pi's `--tools` allowlist and can include built-in or extension tool names. `noTools: true` takes precedence over `tools`.
-- `inactivityTimeout` observes child RPC stdout bytes only. Child stderr and parent-generated progress updates do not keep a silent child alive.
-- `sessionPreference` and `sessionHint` only guide the main agent. They do not automatically create, require, or name persistent sessions.
-- `sessionHint` can be used by itself for free-form guidance; the extension does not infer `sessionPreference` from it.
-- The Markdown body becomes the agent's system prompt and is appended to Pi's default system prompt.
-- Agent files are read when the tool runs; continued named sessions use the current definition of the agent name.
+<details>
+<summary>Upgrading from before 3.1.0? Coordinate the named-session lock change.</summary>
 
-#### Parent-local inline workers
+1. Finish or cancel affected delegations and wait for their child processes to exit.
+2. While idle, restart or reload all affected parent Pi runtimes, including terminal, RPC, and SDK hosts, so they load the new extension before any new delegations.
+3. Do not let old and new extension versions access the same persistent child session concurrently. Upgrading Pi alone does not replace extension code already loaded in a running process.
+
+No session migration is needed. Existing session files, IDs, names, and history stay in place. The extension does not automatically delete stale locks; remove a reported stale lock only after confirming its child is no longer running.
+
+</details>
+
+---
+
+## Technical Reference
+
+For agents, extension authors, and maintainers. Everyday use needs none of this.
+
+- **Runtime:** [How subagents run](#how-subagents-run) · [Skill directories](#agent-skill-directories) · [Inline workers](#parent-local-inline-workers) · [Tool API](#tool-api)
+- **Sessions:** [Identity and locking](#named-session-semantics) · [Storage](#session-storage) · [Delegation metadata](#delegation-metadata) · [Initial context](#initial-context)
+- **Operations:** [Timeouts](#liveness-timeouts) · [Result format](#result-format) · [Deny list](#denying-agent-names) · [Guards](#delegation-guards) · [Environment and flags](#environment-variables--cli-flags) · [Verify the package](#verify-the-packed-extension-on-pi-1x)
+
+### How Subagents Run
+
+Each subagent runs in a separate `pi` process:
+
+- No shared memory/state with the parent process.
+- No visibility into sibling subagents.
+- Its own model/tool/runtime loop.
+- Uses Pi's headless RPC mode so prompts are transported verbatim and completion follows Pi's settlement events.
+- Interactive UI requests from inherited extensions are cancelled because subagent processes have no interactive user; non-interactive extension hooks continue normally.
+- Started with `PI_OFFLINE=1` to skip startup network operations and reduce latency.
+- Inherits relevant parent configuration such as extensions, theme/skill flags, startup `--thinking` fallback (not live parent reasoning), tool defaults, and custom session storage when applicable. When neither the call nor agent file sets a model, the child receives the parent session's current effective provider/model at delegation time. Temporary `--approve` trust is inherited only when the child uses the same working directory; `--no-approve` is always preserved. A per-call `model` overrides the agent file's default model.
+
+An inherited `--system-prompt` that names an existing readable file is resolved against the parent's startup cwd before forwarding. The child reads that file at startup, even when its cwd differs; literal prompt text is forwarded unchanged. File contents are not cached or snapshotted.
+
+The main agent receives a concise text summary for each subagent call. Tool calls, usage, generated session IDs, and creation metadata are available to the TUI and tool result details; the text summary includes only the logical `session` handle in the call header when one was provided.
+
+### Agent Skill Directories
+
+Discovery inspects only direct entries in an `agents/` directory: regular `*.md` files and directories containing a file named exactly `agent.md` (lowercase). Both formats may be symlinked, as may the definition file and `skills/` inside a folder. Broken links and directories without `agent.md` are ignored. Discovery does not recurse into nested agent definitions.
+
+Discovery and starter creation use Pi's interpretation of the config directory, including supported `~` expansion. Older misplaced files under a project-local literal `~/` are neither imported nor migrated.
+
+Only a folder definition can attach its adjacent `skills/`. A flat agent never attaches `agents/skills/`, and inline `subagents:` workers do not inherit their owner's bundle. At launch the runner adds `--skill <absolute-path>` after inherited resource flags if the directory still exists. It does **not** disable normal discovery: Pi loads discovered global/project skills first, so a same-named bundled skill does not shadow them. A parent's explicit `--no-skills` remains in effect for discovery; Pi still loads explicit `--skill` paths, including the bundle.
+
+For nested delegation, `PI_SUBAGENT_AGENT_SKILLS_DIR` is internal, per-launch transport. The runner strips one matching bundled `--skill` from the owner's arguments before forwarding flags. User-supplied skill flags remain inherited, even if the user separately supplied the same path. Each new process gets its own attachment and marker, or neither. Thus `ux` can read its bundled playbook without adding it to a grandchild's skill catalog.
+
+Pi omits skills from the prompt without `read` or `bash`. A folder agent with bundled skills and `noTools: true`, or a non-empty allowlist lacking both tools, produces a deduplicated warning. Catalog visibility is a workflow convenience, **not confidentiality or an OS security boundary**: files remain accessible to processes with filesystem access.
+
+**Migrating a flat definition:** moving `foo.md` to `foo/agent.md` does not change ordinary sessions, which use the agent name. If `foo` owns inline workers, the owner's real path changes, giving those workers new session identities. The `ownerContext` digest covers `agent.md` only, not the contents of `skills/`.
+
+### Parent-local inline workers
 
 **EXPERIMENTAL:** The configuration and runtime contract for parent-local inline
 workers may evolve.
 
-An agent can own one direct tier of workers without installing separate agent files:
-
-```markdown
----
-name: reviewer
-description: Review a concrete change.
-thinking: medium
-subagents:
-  review-analyst:
-    description: Investigate one bounded correctness question.
-    tools: read,grep,find,ls
-    thinking: medium
-    sessionPreference: ephemeral
-    systemPrompt: |
-      Investigate the assigned question and return evidence.
-      Do not implement fixes, delegate, or assess overall readiness.
----
-
-Review the change. Delegate bounded investigations when useful, then assess the evidence yourself.
-```
+For the declaration syntax, see the [lead and analyst example](#parent-local-workers-experimental). Owners can define one direct tier of workers.
 
 The Markdown body remains the owner's system prompt. Each map key is the worker's
 call name; it must be non-blank without surrounding whitespace. Each value must be
@@ -263,56 +298,9 @@ This is workflow-local visibility, **not confidentiality or an OS security bound
 A shell-capable process can read agent files or bypass the launcher. A read-only tool
 allowlist reduces accidental edits and delegation; it is not a general access policy.
 
-#### Available Built-in Tools
-
-Available tools by default: `read`, `bash`, `edit`, `write`.
-
-Optional built-in tools:
-
-- `grep` — Search file contents
-- `find` — Find files by glob pattern
-- `ls` — List directory contents
-
-For a read-only agent, use `tools: read,find,ls,grep`. For an agent with no tools at all, use `noTools: true`.
-
----
-
-## Technical Reference
-
-These sections document the `subagent` tool interface and runtime behavior. They are for advanced users, extension authors, and maintainers — you do not need them for everyday use.
-
-### How Subagents Run
-
-Each subagent runs in a separate `pi` process:
-
-- No shared memory/state with the parent process.
-- No visibility into sibling subagents.
-- Its own model/tool/runtime loop.
-- Uses Pi's headless RPC mode so prompts are transported verbatim and completion follows Pi's settlement events.
-- Interactive UI requests from inherited extensions are cancelled because subagent processes have no interactive user; non-interactive extension hooks continue normally.
-- Started with `PI_OFFLINE=1` to skip startup network operations and reduce latency.
-- Inherits relevant parent configuration such as extensions, theme/skill flags, startup `--thinking` fallback (not live parent reasoning), tool defaults, and custom session storage when applicable. When neither the call nor agent file sets a model, the child receives the parent session's current effective provider/model at delegation time. Temporary `--approve` trust is inherited only when the child uses the same working directory; `--no-approve` is always preserved. A per-call `model` overrides the agent file's default model.
-
-An inherited `--system-prompt` that names an existing readable file is resolved against the parent's startup cwd before forwarding. The child reads that file at startup, even when its cwd differs; literal prompt text is forwarded unchanged. File contents are not cached or snapshotted.
-
-The main agent receives a concise text summary for each subagent call. Tool calls, usage, generated session IDs, and creation metadata are available to the TUI and tool result details; the text summary includes only the logical `session` handle in the call header when one was provided.
-
 ### Tool API
 
-The tool is named `subagent` and accepts one top-level `calls` array. Use the same shape for one call and many calls.
-
-```json
-{
-  "calls": [
-    {
-      "agent": "explore",
-      "prompt": "Find where authentication is implemented."
-    }
-  ]
-}
-```
-
-A tool invocation accepts between 1 and 8 calls. Each call supports:
+`subagent` takes one `calls` array of 1–8 items (up to four concurrent processes). Use the same shape for a single call or a batch.
 
 | Field | Required | Default | Description |
 | --- | --- | --- | --- |
@@ -321,118 +309,47 @@ A tool invocation accepts between 1 and 8 calls. Each call supports:
 | `model` | No | Agent or current parent Pi model | Model to use for this call. Overrides the agent file's default model. |
 | `thinking` | No | Agent, startup `--thinking`, or child Pi default/session setting | Thinking level for this call: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Overrides agent frontmatter. |
 | `cwd` | No | Parent cwd | Working directory for this subagent process. |
-| `initialContext` | No | `"empty"` | `"empty"` starts without parent history. `"parent"` exceptionally clones the current parent snapshot; this is expensive and carries the parent conversation's authority. Prefer empty and pass relevant context deliberately. Existing named sessions ignore this field. |
+| `initialContext` | No | `"empty"` | How to start a new conversation: `"empty"` or `"parent"`. See [Initial Context](#initial-context) before cloning parent history. |
 | `session` | No | — | Logical handle of at most 120 characters for a persistent child Pi session. Use this for multi-turn specialist work. Requires a persisted parent Pi session. |
 | `inactivityTimeout` | No | Agent default or disabled | Positive integer seconds without child RPC stdout activity before termination (maximum 2,147,483). Overrides the agent frontmatter default. Stderr and parent progress updates do not reset it. |
 | `timeout` | No | Unlimited | Exceptional positive integer absolute wall-clock deadline in seconds (maximum 2,147,483), independent of `inactivityTimeout`. Omit it for ordinary stuck-run protection. |
 
-#### One ephemeral call
+**One ephemeral call**
 
 ```json
-{
-  "calls": [
-    {
-      "agent": "explore",
-      "prompt": "Find where authentication is implemented."
-    }
-  ]
-}
+{"calls": [{"agent": "explore", "prompt": "Find the checkout entry point."}]}
 ```
 
-#### Per-call model override
+**Override model and thinking for one call**
 
 ```json
-{
-  "calls": [
-    {
-      "agent": "review",
-      "model": "anthropic/claude-sonnet-4",
-      "prompt": "Review correctness risks in the current diff."
-    }
-  ]
-}
+{"calls": [{"agent": "review", "prompt": "Review the checkout diff.", "model": "anthropic/claude-sonnet-4", "thinking": "high"}]}
 ```
 
-If omitted, the agent file's `model` is used when configured; otherwise the child uses the parent session's current effective provider/model at delegation time. This applies to continued named sessions too, so a parent model change affects their next call.
+If the call omits `model`, the agent file's default is used when configured; otherwise the child uses the parent session's current effective provider/model at delegation time. This applies to continued named sessions too, so a parent model change affects their next call.
 
 Call and agent model overrides containing `/` are forwarded unchanged without the parent's startup `--provider` restriction. Pi decides whether the value is provider-qualified or a raw slash-containing model ID. Use full qualification to resolve ambiguity, for example `openrouter/anthropic/claude-sonnet-4` or `openrouter/openrouter/free`. Bare names and patterns retain the parent's startup provider fallback. Inherited effective-parent models are always fully qualified, even when their IDs contain slashes.
 
-#### Per-call thinking override
-
-```json
-{
-  "calls": [
-    { "agent": "review", "prompt": "Review correctness risks.", "thinking": "high" },
-    { "agent": "explore", "prompt": "Locate the entry point.", "thinking": "off" }
-  ]
-}
-```
-
 Precedence, including continued named sessions: call `thinking`, agent frontmatter, startup `--thinking`, then child Pi's default/session setting. The parent's live thinking level is not inherited. Pi may clamp the level to the child's model capabilities.
 
-#### Multiple parallel calls
+**Parallel calls**
 
 ```json
 {
   "calls": [
-    {
-      "agent": "review",
-      "prompt": "Review correctness risks in the current diff."
-    },
-    {
-      "agent": "testing-audit",
-      "prompt": "Find missing test coverage in the current diff."
-    }
+    {"agent": "review", "prompt": "Check the retry path for regressions."},
+    {"agent": "ux", "prompt": "Check keyboard navigation on the error path."}
   ]
 }
 ```
 
-#### Named persistent session
-
-Start a durable subagent conversation:
+**Start or continue a named session**
 
 ```json
-{
-  "calls": [
-    {
-      "agent": "review",
-      "session": "api-review",
-      "prompt": "Start a review plan for the API changes."
-    }
-  ]
-}
+{"calls": [{"agent": "review", "session": "checkout-review", "prompt": "Check the retry fix against your earlier findings."}]}
 ```
 
-Continue the same specialist conversation later:
-
-```json
-{
-  "calls": [
-    {
-      "agent": "review",
-      "session": "api-review",
-      "prompt": "Now review the implementation against your earlier plan."
-    }
-  ]
-}
-```
-
-#### Exceptional parent-seeded named session
-
-```json
-{
-  "calls": [
-    {
-      "agent": "review",
-      "session": "api-review",
-      "initialContext": "parent",
-      "prompt": "Use the current parent conversation as context and start a review plan."
-    }
-  ]
-}
-```
-
-If the named session already exists, the subagent continues it and `initialContext` is ignored. If it does not exist, the new child session is seeded from the parent snapshot. Use this only when the full parent history and authority are genuinely required; normally use empty context and include the relevant facts in `prompt`.
+Reuse the same handle for follow-ups. For exceptional parent-seeded sessions, see [Initial Context](#initial-context).
 
 ### Named Session Semantics
 
@@ -528,13 +445,7 @@ Pi controls flushing: a fresh empty session and its metadata may remain in memor
 - `"empty"` — start without parent conversation history. This is the default and recommended mode.
 - `"parent"` — exceptionally copy the current parent session branch into the new child conversation before sending the prompt. Cloning can be expensive and carries the parent conversation's accumulated authority and instructions; pass relevant context deliberately in the prompt instead whenever practical.
 
-Existing named sessions always continue their own history and ignore `initialContext`.
-
-Calls without `session` are ephemeral:
-
-- no `session`, `initialContext: "empty"` — fresh temporary child conversation
-- no `session`, `initialContext: "parent"` — temporary child conversation seeded from the parent snapshot
-- with `session` — persistent child Pi session
+Either mode is ephemeral without `session` and persistent with it. Existing named sessions always continue their own history and ignore `initialContext`.
 
 When multiple calls need `initialContext: "parent"`, they all receive the same parent snapshot captured at the start of the tool invocation.
 
@@ -607,7 +518,7 @@ By default, this extension enforces two runtime guards:
    - Delegation is allowed while `currentDepth < maxDepth`.
    - With default depth `3`: depth `0`, `1`, and `2` can delegate; depth `3` cannot.
 2. **Cycle guard** (`--subagent-prevent-cycles`, default `true`)
-   - Blocks delegating to any agent name already present in the current delegation stack.
+   - Blocks delegating to any agent identity already present in the current delegation stack.
    - Prevents self-recursion and loops.
 
 Configure depth with either:
@@ -624,10 +535,26 @@ Internal env vars managed by the extension and propagated to child processes:
 
 - `PI_SUBAGENT_DEPTH`
 - `PI_SUBAGENT_MAX_DEPTH`
-- `PI_SUBAGENT_STACK` (JSON array of ancestor agent names)
+- `PI_SUBAGENT_STACK` (JSON array of ancestor identities: ordinary agent names or owner-qualified local identities)
 - `PI_SUBAGENT_PREVENT_CYCLES`
 
 Recommended integration note: if another extension needs to detect whether it is running inside a delegated subagent process, check `PI_SUBAGENT_DEPTH`. Treat `PI_SUBAGENT_DEPTH > 0` as "this pi process is a subagent".
+
+### Environment Variables & CLI Flags
+
+| Setting | Effect |
+| --- | --- |
+| `PI_CODING_AGENT_DIR` | Pi configuration root; user agent definitions live under `agents/`. |
+| `--approve` / `--no-approve` | Explicit project trust override. Approval is forwarded only for the same cwd. |
+| `--skill`, `--no-skills` | Explicit skill paths and default discovery policy; only the launcher's own bundle is stripped on the next hop. |
+| `--model`, `--provider`, `--thinking`, `--tools`, `--no-tools` | Startup model/provider, reasoning, and tool configuration; see [Tool API](#tool-api) for overrides. |
+| `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` | Control child session lookup, storage, and lock location; see [precedence](#session-storage). |
+| `PI_SUBAGENT_DENY_AGENTS` | JSON array of exact call names denied throughout the delegation tree. |
+| `--subagent-max-depth`, `PI_SUBAGENT_MAX_DEPTH` | Set the maximum delegation depth (default `3`). |
+| `--[no-]subagent-prevent-cycles`, `PI_SUBAGENT_PREVENT_CYCLES` | Control the ancestor cycle check (on by default). |
+| `PI_SUBAGENT_DEPTH`, `PI_SUBAGENT_STACK` | Current depth and ancestor identities, maintained by the runner. |
+| `PI_SUBAGENT_AGENT_SKILLS_DIR`, `PI_SUBAGENT_OWNER_CONTEXT`, `PI_SUBAGENT_DELEGATION`, `PI_SUBAGENT_TEMP_PARENT_SESSION` | Internal launch state, not user configuration or persisted authorization. |
+| `PI_OFFLINE` | Set to `1` for launched children. |
 
 ### Verify the packed extension on Pi 1.x
 

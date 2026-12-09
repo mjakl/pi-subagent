@@ -6,6 +6,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+export const AGENT_SKILLS_DIR_ENV = "PI_SUBAGENT_AGENT_SKILLS_DIR";
+
 function looksLikeExplicitRelativePath(value) {
   return (
     value.startsWith("./") ||
@@ -66,7 +68,9 @@ export function selectInheritedPiArgv(argv, env) {
  * - alwaysProxy: forwarded to every child, rebasing existing system-prompt files
  * - fallbackProvider/model/thinking/tools: used only when more specific configuration is absent
  */
-export function parseInheritedCliArgs(argv) {
+export function parseInheritedCliArgs(argv, env = process.env) {
+  const bundledSkillsDir = env[AGENT_SKILLS_DIR_ENV];
+  let bundledSkillIndex = -1;
   const extensionArgs = [];
   const alwaysProxy = [];
   let fallbackProvider;
@@ -170,7 +174,13 @@ export function parseInheritedCliArgs(argv) {
 
     if (["--skill", "--prompt-template", "--theme"].includes(flagName)) {
       const [value, skip] = getValue({ allowDashValue: true });
-      if (value !== undefined) alwaysProxy.push(flagName, resolvePathArg(value));
+      if (value !== undefined) {
+        const resource = resolvePathArg(value);
+        if (flagName === "--skill" && bundledSkillsDir && path.resolve(resource) === bundledSkillsDir) {
+          bundledSkillIndex = alwaysProxy.length;
+        }
+        alwaysProxy.push(flagName, resource);
+      }
       i += skip;
       continue;
     }
@@ -285,6 +295,9 @@ export function parseInheritedCliArgs(argv) {
     alwaysProxy.push(flagName);
     i++;
   }
+
+  // The runner appends the bundle after user flags. Keep any earlier match in place.
+  if (bundledSkillIndex !== -1) alwaysProxy.splice(bundledSkillIndex, 2);
 
   return {
     extensionArgs,

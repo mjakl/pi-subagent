@@ -303,3 +303,12 @@ test("consumes dash-prefixed values for known value flags", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("nested delegation strips only one launcher-owned --skill", () => {
+  const bundle = path.resolve("ux/skills");
+  const env = { PI_SUBAGENT_AGENT_SKILLS_DIR: bundle };
+  for (const extra of [[], ["--skill", bundle]]) {
+    const args = ["node", "pi", "--no-skills", ...extra, "--skill", "./shared", "--skill=./ux/skills"];
+    assert.deepEqual(parseInheritedCliArgs(args, env).alwaysProxy, ["--no-skills", ...extra, "--skill", path.resolve("shared")]);
+  }
+});

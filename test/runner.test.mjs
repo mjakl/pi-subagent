@@ -1488,3 +1488,13 @@ test("buildPiArgs plans ephemeral and persistent session flags", async () => {
     cleanup();
   }
 });
+
+test("buildPiArgs attaches an existing bundle but omits a vanished directory", async t => {
+  const { buildPiArgs } = await import("../runner.ts");
+  const skillsDir = fs.mkdtempSync(path.join(os.tmpdir(), "bundle-"));
+  t.after(() => fs.rmSync(skillsDir, { recursive: true, force: true }));
+  const args = () => buildPiArgs({ skillsDir }, null, "task", "empty", null, undefined, undefined);
+  assert.deepEqual(args(), ["--skill", skillsDir, "--no-session"]);
+  fs.rmdirSync(skillsDir);
+  assert.deepEqual(args(), ["--no-session"]);
+});
