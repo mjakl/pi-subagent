@@ -49,7 +49,7 @@ export function formatAvailableSubagentsPrompt(
     notes.push("Project agents override same-named user agents.");
   }
   if (agents.some((agent) => agent.localOwner)) {
-    notes.push("Local workers override same-named agents only for their owner.");
+    notes.push("Local subagents override same-named agents only for their owner.");
   }
   if (notes.length) lines.push(notes.join(" "));
   if (guards.currentDepth > 0 || guards.ancestorAgentStack.length > 0) {

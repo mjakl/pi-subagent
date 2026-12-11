@@ -190,7 +190,7 @@ function setup(t, { workerThinking } = {}) {
   return {
     dir, cwd, agentDir, sessionDir, tmp, log,
     start({ rootOnly = false, rootId = "delegation-test-root", launchPayload, thinking, model = "deterministic", cli,
-      launchCwd = cwd, storage = sessionDir, envOverrides = {}, resumeFile, packageDir, withBuiltinTools = false, skills = [], discoverSkills = false,
+      launchCwd = cwd, storage = sessionDir, envOverrides = {}, resumeFile, packageDir, withBuiltinTools = false, skills = [], discoverSkills = false, extraArgs = [],
     } = {}) {
       const launchEnv = { ...env, ...envOverrides };
       if (launchPayload) launchEnv.PI_SUBAGENT_DELEGATION = JSON.stringify(launchPayload);
@@ -201,6 +201,7 @@ function setup(t, { workerThinking } = {}) {
         "--extension", packageDir ?? (rootOnly ? path.join(root, "test/fixtures/delegation-root-only.ts") : path.join(root, "index.ts")),
         // In these cases only runner.ts should load the helper in the child.
         ...(rootOnly || packageDir ? [] : ["--extension", helper]),
+        ...extraArgs,
         "--provider", "delegation-test", "--model", model,
         ...(thinking ? ["--thinking", thinking] : []),
         ...(resumeFile ? ["--session", resumeFile] : ["--session-id", rootId]), ...(storage === null ? [] : ["--session-dir", storage]),
@@ -796,23 +797,18 @@ test("current parents share the corrected lock and release it after cancellation
   assert.equal(second.exit.code, 0, second.stderr);
 });
 
+function writeDefinition(file, name, description, body, settings = "") {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `---\nname: ${name}\ndescription: ${description}\n${settings}---\n${body}\n`);
+}
+
 function writeLocalOwner(directory, name, marker) {
-  fs.mkdirSync(directory, { recursive: true });
-  fs.writeFileSync(path.join(directory, `${name}.md`), `---
-name: ${name}
-description: Owner ${marker}
-subagents:
-  analyst:
-    description: Private analyst ${marker}
-    systemPrompt: Private analyst instructions ${marker}.
-    thinking: medium
-    sessionPreference: persistent
-  secret:
-    description: Private secret ${marker}
-    systemPrompt: Private secret instructions ${marker}.
----
-Owner instructions ${marker}.
-`);
+  const owner = path.join(directory, name);
+  writeDefinition(path.join(owner, "agent.md"), name, `Owner ${marker}`, `Owner instructions ${marker}.`);
+  for (const local of ["analyst", "secret"]) {
+    writeDefinition(path.join(owner, "agents", `${local}.md`), local, `Private ${local} ${marker}`,
+      `Private ${local} instructions ${marker}.`, local === "analyst" ? "thinking: medium\nsessionPreference: persistent\n" : "");
+  }
 }
 
 function nestedTool(result) {
@@ -831,6 +827,33 @@ const localCall = (agent, tag, options = {}, plan = {}) => ({
   agent, prompt: JSON.stringify({ tag, ...plan }), timeout: 25, inactivityTimeout: 20, ...options,
 });
 
+test("real Pi replaces bundled skills and direct local agents at every hop", async t => {
+  const fixture = setup(t);
+  const lead = path.join(fixture.agentDir, "agents", "lead");
+  const researcher = path.join(lead, "agents", "researcher");
+  const verifier = path.join(researcher, "agents", "verifier");
+  for (const [name, dir] of [["lead", lead], ["researcher", researcher], ["verifier", verifier]]) {
+    writeDefinition(path.join(dir, "agent.md"), name, `Test ${name}`, `You are ${name}.`, "tools: read,subagent\n");
+    writeSkill(path.join(dir, "skills"), `${name}-check`, `Instructions for ${name}.`);
+  }
+  writeDefinition(path.join(lead, "agents", "analyst.md"), "analyst", "Local sibling", "Analyze.");
+  // Leave delegation enabled at the leaf so a leaked catalog would be visible.
+  const rpc = fixture.start({ withBuiltinTools: true, envOverrides: { PI_SUBAGENT_MAX_DEPTH: "4" } });
+  const verify = localCall("verifier", "verifier");
+  const research = localCall("researcher", "researcher", {}, { calls: [verify] });
+  results(await rpc.prompt({ tag: "root", calls: [localCall("lead", "lead", {}, { calls: [research] })] }));
+  for (const [tag, locals] of [["root", []], ["lead", ["analyst", "researcher"]], ["researcher", ["verifier"]], ["verifier", []]]) {
+    const { systemPrompt } = fixture.observation(tag);
+    assert.match(systemPrompt, /<subagents>/);
+    for (const name of ["analyst", "researcher", "verifier"]) {
+      assert.equal(systemPrompt.includes(`**${name}**`), locals.includes(name), `${tag}'s catalog: ${name}`);
+    }
+    for (const name of ["lead", "researcher", "verifier"]) {
+      assert.equal(systemPrompt.includes(`<name>${name}-check</name>`), tag === name, `${tag}'s skills: ${name}`);
+    }
+  }
+});
+
 test("real owner launches pin private resolution across cwd, continuations, and descendant clearing", { timeout: 120_000 }, async t => {
   const fixture = setup(t);
   const userAgents = path.join(fixture.agentDir, "agents");
@@ -838,8 +861,17 @@ test("real owner launches pin private resolution across cwd, continuations, and 
   writeLocalOwner(userAgents, "worker", "user");
   writeLocalOwner(projectAgents, "worker", "selected-project");
   fs.writeFileSync(path.join(userAgents, "analyst.md"), "---\nname: analyst\ndescription: Ordinary global analyst\n---\nGlobal analyst instructions.\n");
+  const projectOwner = path.join(projectAgents, "worker");
+  // Pin both paths independently, even when resources live outside the folder.
+  for (const entry of ["agents", "agent.md"]) {
+    const link = path.join(projectOwner, entry);
+    const physical = path.join(fixture.dir, `physical-${entry}`);
+    fs.renameSync(link, physical);
+    fs.symlinkSync(physical, link, entry === "agents" ? "dir" : "file");
+  }
   const target = path.join(fixture.dir, "target");
   writeLocalOwner(path.join(target, ".pi", "agents"), "worker", "wrong-target");
+  writeDefinition(path.join(target, ".pi/agents/target-only.md"), "target-only", "Untrusted", "Wrong project.");
   const trust = new ProjectTrustStore(fixture.agentDir);
   trust.set(fixture.cwd, true);
   trust.set(target, false);
@@ -857,8 +889,12 @@ test("real owner launches pin private resolution across cwd, continuations, and 
   const observation = fixture.observation("owner-first");
   assert.match(observation.systemPrompt, /Owner instructions selected-project/);
   assert.match(observation.systemPrompt, /\*\*analyst\*\* \(local to worker\) \(persistent\): Private analyst selected-project/);
-  assert.doesNotMatch(observation.systemPrompt, /wrong-target|Ordinary global analyst/);
-  assert.equal(JSON.parse(observation.ownerContext).filePath, fs.realpathSync(path.join(projectAgents, "worker.md")));
+  assert.doesNotMatch(observation.systemPrompt, /wrong-target|target-only|Ordinary global analyst/);
+  assert.deepEqual(JSON.parse(observation.ownerContext), {
+    version: 1, source: "project", name: "worker",
+    filePath: fs.realpathSync(path.join(projectOwner, "agent.md")),
+    agentsDir: fs.realpathSync(path.join(projectOwner, "agents")),
+  });
   const nested = observedTool(fixture, "owner-first");
   assert.notEqual(nested.details.failed, true);
   const [a, b, secret, leaf] = nested.details.results;
@@ -867,7 +903,7 @@ test("real owner launches pin private resolution across cwd, continuations, and 
   assert.equal(fixture.observation("private-secret").temporaryParent, "1", "ephemeral locals support real parent snapshots");
   for (const tag of ["private-a", "private-b", "private-secret"]) {
     const local = fixture.observation(tag);
-    assert.equal(local.ownerContext, null, "inline workers cannot inherit their owner's catalog");
+    assert.equal(local.ownerContext, null, "flat agents cannot inherit their owner's catalog");
     assert.match(local.systemPrompt, /Private (analyst|secret) instructions selected-project/);
     assert.doesNotMatch(local.systemPrompt, /\*\*secret\*\*/);
     assert.match(JSON.parse(local.stack).at(-1), /pi-subagent\/local\/v1/);
@@ -880,6 +916,10 @@ test("real owner launches pin private resolution across cwd, continuations, and 
   assert.equal(JSON.parse(fixture.observation("global-grandchild").stack).at(-1), "analyst");
   assert.equal(secret.exitCode, 0);
 
+  // The local identity belongs to worker + analyst, not the analyst definition path.
+  const analysts = path.join(projectOwner, "agents");
+  fs.mkdirSync(path.join(analysts, "analyst"));
+  fs.renameSync(path.join(analysts, "analyst.md"), path.join(analysts, "analyst/agent.md"));
   const [resumed] = results(await rpc.prompt({ tag: "resume-root", calls: [localCall("worker", "owner-resumed", { cwd: target, session: "owner", initialContext: "parent" }, { calls: [
     localCall("analyst", "private-resumed", { session: "a", initialContext: "parent" }),
     localCall("leaf", "leaf-resumed", { session: "leaf" }, { calls: [localCall("secret", "still-unreachable")] }),
@@ -950,21 +990,44 @@ test("real local identities isolate equal owner names and preserve denial, cycle
   const cycle = await cyclic.prompt({ tag: "local-cycle", calls: [localCall("analyst", "cyclic-local")] });
   assert.match(nestedTool(cycle).content[0].text, /delegation cycle detected[\s\S]*Choose an agent outside this stack/);
 
-  const shallow = fixture.start({ rootId: "shallow-root", envOverrides: { PI_SUBAGENT_MAX_DEPTH: "2" } });
+  const shallow = fixture.start({ rootId: "shallow-root", extraArgs: ["--subagent-max-depth", "2"], envOverrides: { PI_SUBAGENT_MAX_DEPTH: "4" } });
   results(await shallow.prompt({ tag: "depth-root", calls: [own("worker", "depth-owner", "depth-local")] }));
   assert.equal(fixture.observation("depth-local").tools.includes("subagent"), false);
   assert.doesNotMatch(fixture.observation("depth-local").systemPrompt, /<subagents>/);
 
-  for (const [tag, context] of [["malformed", "{}"], ["changed", ownerContext]]) {
-    if (tag === "changed") fs.appendFileSync(path.join(agents, "worker.md"), "Changed since launch.\n");
-    const invalid = fixture.start({ rootId: `invalid-${tag}-root`, envOverrides: { PI_SUBAGENT_OWNER_CONTEXT: context } });
-    const event = await invalid.prompt({ tag: `invalid-${tag}`, calls: [localCall("analyst", `unreachable-${tag}`, { session: "shared" })] });
-    const tool = nestedTool({ messages: event.messages });
-    assert.equal(tool.details.failed, true);
-    assert.deepEqual(tool.details.results, []);
-    assert.match(JSON.stringify(tool), /Invalid PI_SUBAGENT_OWNER_CONTEXT/);
-    assert.doesNotMatch(fixture.observation(`invalid-${tag}`).systemPrompt, /\*\*analyst\*\*/);
-  }
+  const invalid = fixture.start({ rootId: "invalid-root", envOverrides: { PI_SUBAGENT_OWNER_CONTEXT: "{}" } });
+  const event = await invalid.prompt({ tag: "invalid", calls: [localCall("analyst", "unreachable", { session: "shared" })] });
+  assert.deepEqual(nestedTool(event).details.results, []);
+  assert.match(nestedTool(event).content[0].text, /Invalid PI_SUBAGENT_OWNER_CONTEXT/);
+  assert.doesNotMatch(fixture.observation("invalid").systemPrompt, /\*\*analyst\*\*/);
+});
+
+test("a running owner refreshes its local catalog and fails closed if the directory disappears", async t => {
+  const fixture = setup(t);
+  const agents = path.join(fixture.agentDir, "agents");
+  writeLocalOwner(agents, "lead", "original");
+  writeDefinition(path.join(agents, "analyst.md"), "analyst", "Global fallback", "Global instructions.");
+  const root = fixture.start();
+  results(await root.prompt({ tag: "launch", calls: [localCall("lead", "selected-owner")] }));
+  const ownerContext = fixture.observation("selected-owner").ownerContext;
+  const owner = fixture.start({ rootId: "live-owner", envOverrides: { PI_SUBAGENT_OWNER_CONTEXT: ownerContext } });
+  await owner.prompt({ tag: "before-edit" });
+  assert.match(fixture.observation("before-edit").systemPrompt, /Private analyst original/);
+  const pinned = JSON.parse(ownerContext);
+  fs.appendFileSync(pinned.filePath, "Edited while running.\n");
+  writeDefinition(path.join(pinned.agentsDir, "new.md"), "new-agent", "Fresh addition", "New instructions.");
+  writeDefinition(path.join(pinned.agentsDir, "analyst.md"), "analyst", "Edited description", "Edited instructions.");
+  results(await owner.prompt({ tag: "live-owner", calls: [localCall("analyst", "live-analyst"), localCall("new-agent", "live-new")] }));
+  assert.match(fixture.observation("live-owner").systemPrompt, /Edited description/);
+  assert.match(fixture.observation("live-owner").systemPrompt, /Fresh addition/);
+  assert.match(fixture.observation("live-analyst").systemPrompt, /Edited instructions/);
+  assert.match(fixture.observation("live-new").systemPrompt, /New instructions/);
+
+  fs.rmSync(pinned.agentsDir, { recursive: true });
+  const event = await owner.prompt({ tag: "missing", calls: [localCall("analyst", "must-not-fall-back")] });
+  assert.deepEqual(nestedTool(event).details.results, []);
+  assert.match(nestedTool(event).content[0].text, /Invalid PI_SUBAGENT_OWNER_CONTEXT/);
+  assert.doesNotMatch(fixture.observation("missing").systemPrompt, /\*\*analyst\*\*/);
 });
 
 test("parallel parent processes conflict only on the same owner-qualified local session", { timeout: 60_000 }, async t => {

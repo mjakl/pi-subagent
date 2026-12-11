@@ -41,9 +41,9 @@ test("source tags and override notes describe only sources visible in the catalo
   const render = (...agents) => formatAvailableSubagentsPrompt(agents, root);
   assert.match(render(project), /\*\*review\*\* \(project\): Review code changes\nProject agents override/);
   assert.doesNotMatch(render(project), /local/i);
-  assert.match(render(local), /\*\*helper\*\* \(local to review\): Review code changes\nLocal workers override/);
+  assert.match(render(local), /\*\*helper\*\* \(local to review\): Review code changes\nLocal subagents override/);
   assert.doesNotMatch(render(local), /project/i);
-  assert.match(render(project, local), /Project agents override.*Local workers override/);
+  assert.match(render(project, local), /Project agents override.*Local subagents override/);
 });
 
 test("nested catalog adds one guard line with depth, cycle setting and stack", () => {

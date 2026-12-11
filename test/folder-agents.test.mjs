@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { discoverAgents, discoverAgentsWithStarter, resolveOwnerSubagents } from "../agents.ts";
+import { discoverAgents, discoverAgentsWithStarter } from "../agents.ts";
 
 function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "folder-agents-"));
@@ -51,6 +51,7 @@ test("follows folder, file and skills symlinks but never searches deeper or trea
   fs.symlinkSync(path.join(root, "resources"), path.join(folder, "skills"), "dir");
   write(user, "skills/nested/agent.md", "too-deep");
   write(user, ".hidden/Agent.md", "wrong-case");
+  fs.symlinkSync(user, path.join(folder, "agents"), "dir"); // A cycle if discovery eagerly recurses.
   fs.symlinkSync(folder, path.join(user, "linked"), "dir");
   fs.symlinkSync(write(root, "flat.md", "flat"), path.join(user, "alias.md"), "file");
   fs.symlinkSync(path.join(root, "missing"), path.join(user, "broken.md"), "file");
@@ -60,6 +61,8 @@ test("follows folder, file and skills symlinks but never searches deeper or trea
   assert.deepEqual(found.map(a => a.name).sort(), ["flat", "linked"]);
   assert.equal(found.find(a => a.name === "linked").skillsDir, path.resolve(user, "linked/skills"));
   assert.equal(found.find(a => a.name === "flat").skillsDir, undefined);
+  assert.equal(found.find(a => a.name === "linked").agentsDir, path.resolve(user, "linked/agents"));
+  assert.equal(found.find(a => a.name === "flat").agentsDir, undefined);
   assert.deepEqual(warnings, []);
 });
 
@@ -70,7 +73,7 @@ test("reports each valid same-directory collision once with its final winner", t
     ["folders", ["a-folder/agent.md", "Z-folder/agent.md"]],
   ]) for (const file of files) write(user, file, name);
   for (const [file, name] of [["invalid/agent.md", "flats"], ["invalid.md", "folders"]]) {
-    write(user, file, name, "subagents: []");
+    fs.writeFileSync(write(user, file, name), `---\nname: ${name}\n---\nMissing description.\n`);
   }
   for (let i = 0; i < 2; i++) {
     const found = discover();
@@ -88,22 +91,17 @@ test("reports each valid same-directory collision once with its final winner", t
   assert.equal(warnings.filter(w => w.includes("collision")).length, 3);
 });
 
-test("a lone folder owner suppresses the starter and resolves its inline workers without skills", t => {
+test("a lone folder owner suppresses the starter without flattening its local catalog", t => {
   const { root, user } = setup(t);
-  const file = write(user, "ux/agent.md", "ux", "subagents:\n  helper:\n    description: Help\n    systemPrompt: Assist.");
-  const skills = path.join(user, "ux/skills");
-  fs.mkdirSync(skills);
+  write(user, "ux/agent.md", "ux");
+  write(user, "ux/agents/helper.md", "helper");
+  fs.mkdirSync(path.join(user, "ux/skills"));
   const result = discoverAgentsWithStarter(root, false);
   assert.equal(result.createdAgentPath, null);
-  assert.deepEqual(fs.readdirSync(user), ["ux"]);
+  assert.deepEqual(result.discovery.agents.map(agent => agent.name), ["ux"]);
   const [owner] = result.discovery.agents;
-  assert.equal(owner.skillsDir, skills);
-  assert.equal(owner.ownerContext.filePath, fs.realpathSync(file));
-  fs.writeFileSync(path.join(skills, "new.md"), "Updated skill, not owner.");
-  const [local] = resolveOwnerSubagents(JSON.stringify(owner.ownerContext));
-  assert.deepEqual(local, owner.subagents[0]);
-  assert.equal(local.name, "helper");
-  assert.equal(local.skillsDir, undefined);
+  assert.equal(owner.skillsDir, path.join(user, "ux/skills"));
+  assert.equal(owner.agentsDir, path.join(user, "ux/agents"));
 });
 
 test("warns once only for bundles explicitly denied both file-reading tools", t => {
@@ -117,4 +115,17 @@ test("warns once only for bundles explicitly denied both file-reading tools", t 
   assert.equal(warnings.length, 2);
   for (const name of ["disabled", "limited"]) assert.ok(warnings.some(w =>
     w.startsWith("[pi-subagent]") && w.includes(`"${name}"`) && /Pi omits skills.*read.*bash/.test(w)));
+});
+
+test("warns once only for local catalogs with the subagent tool explicitly disabled", t => {
+  const { user, discover, warnings } = setup(t);
+  for (const [name, tools] of [["disabled", "noTools: true"], ["limited", "tools: read,find"],
+    ["inherited", ""], ["empty", "tools: []"], ["enabled", "tools: [read, subagent]"]]) {
+    write(user, `${name}/agent.md`, name, tools);
+    fs.mkdirSync(path.join(user, name, "agents"));
+  }
+  discover(); discover();
+  assert.equal(warnings.length, 2);
+  for (const name of ["disabled", "limited"]) assert.ok(warnings.some(w =>
+    w.startsWith("[pi-subagent]") && w.includes(`"${name}"`) && /agents\/.*disables subagent/.test(w)));
 });

@@ -16,7 +16,7 @@ import {
   getPackageDir,
   truncateTail,
 } from "@earendil-works/pi-coding-agent";
-import { type AgentConfig, OWNER_CONTEXT_ENV, agentIdentity, isDirectory } from "./agents.ts";
+import { type AgentConfig, type OwnerContext, OWNER_CONTEXT_ENV, agentIdentity, isDirectory } from "./agents.ts";
 import { DELEGATION_ENV, type DelegationMetadata } from "./delegation-metadata.ts";
 import {
   AGENT_SKILLS_DIR_ENV,
@@ -529,6 +529,14 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
       skillsDir,
     );
 
+    const ownerContext: OwnerContext | undefined = agent.agentsDir && isDirectory(agent.agentsDir) ? {
+      version: 1,
+      agentsDir: fs.realpathSync(agent.agentsDir),
+      filePath: fs.realpathSync(agent.filePath),
+      name: agent.name,
+      source: agent.source,
+    } : undefined;
+
     const delegation: DelegationMetadata | undefined = session?.created ? {
       version: 1,
       childSessionId: session.id,
@@ -551,7 +559,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
           ...process.env,
           // Every launch replaces the caller's private catalog, including continuations.
           [AGENT_SKILLS_DIR_ENV]: skillsDir ?? undefined,
-          [OWNER_CONTEXT_ENV]: agent.ownerContext ? JSON.stringify(agent.ownerContext) : undefined,
+          [OWNER_CONTEXT_ENV]: ownerContext ? JSON.stringify(ownerContext) : undefined,
           PI_SUBAGENT_DENY_AGENTS: deniedAgentNames === undefined
             ? process.env.PI_SUBAGENT_DENY_AGENTS
             : JSON.stringify(deniedAgentNames),
