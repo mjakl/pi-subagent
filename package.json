@@ -19,6 +19,7 @@
     "types.ts",
     "agents/*.md",
     "README.md",
+    "docs/reference.md",
     "CHANGELOG.md",
     "LICENSE"
   ],

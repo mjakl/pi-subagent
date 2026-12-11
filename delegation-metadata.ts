@@ -3,7 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 export const DELEGATION_CUSTOM_TYPE = "pi-subagent:delegation";
 export const DELEGATION_ENV = "PI_SUBAGENT_DELEGATION";
 
-/** Versioned cross-repo contract; see README.md, Delegation metadata. */
+/** Versioned cross-repo contract; see docs/reference.md, Delegation metadata. */
 export interface DelegationMetadata {
   version: 1;
   childSessionId: string;

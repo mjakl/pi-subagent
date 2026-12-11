@@ -39,7 +39,7 @@ npm publish --dry-run --access public
 - `test/` — automated tests.
 
 Before changing the tool API or runtime/session behavior, read the relevant
-[README technical reference](README.md#technical-reference) and corresponding
+[technical reference](docs/reference.md) and corresponding
 implementation and tests.
 
 ## Commits and releases
