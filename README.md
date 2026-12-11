@@ -163,7 +163,7 @@ cp agents/oracle.md "$agents_dir/oracle.md"
 
 ## Install
 
-Pi Subagent 4.x supports Pi 1.x starting at **1.0.0**. Its peer ranges let Pi supply its own packages; they do not declare support for older hosts. See the [changelog](CHANGELOG.md).
+Pi Subagent 5.x supports Pi 1.x starting at **1.0.0**. Its peer ranges let Pi supply its own packages; they do not declare support for older hosts. See the [changelog](CHANGELOG.md).
 
 - **npm** (recommended): `pi install npm:@mjakl/pi-subagent`
 - **Git:** `pi install git:github.com/mjakl/pi-subagent`
@@ -192,7 +192,7 @@ pi install npm:@mjakl/pi-subagent@3.1.0
 
 ### Upgrade existing installations
 
-Upgrade Pi to at least 1.0.0 before loading Pi Subagent 4.x.
+Upgrade Pi to at least 1.0.0 before loading Pi Subagent 4.x or later.
 
 <details>
 <summary>Upgrading from before 3.1.0? Coordinate the named-session lock change.</summary>

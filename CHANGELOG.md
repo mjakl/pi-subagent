@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [5.0.0]
 
 - Define a subagent in `agents/<dir>/agent.md` and optionally bundle private skills in `agents/<dir>/skills/`. These skills load alongside Pi's usual skills without new frontmatter and are not forwarded to grandchildren.
 - **Breaking:** Bundle direct subagents in `<dir>/agents/` alongside `skills/`, replacing the experimental inline `subagents:` map. Each child can have its own folder, skills, and local agents. Only the direct owner sees these overrides; it rereads the directory on each lookup without inheriting ancestor catalogs.
