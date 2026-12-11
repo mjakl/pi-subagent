@@ -225,6 +225,9 @@ function parseAgentFile(filePath: string, source: "user" | "project"): AgentConf
 	}
 
 	const { frontmatter, body } = parsed;
+	if (frontmatter.subagents !== undefined) {
+		warnOnce(`Inline subagents: frontmatter in "${filePath}" is no longer supported. Place local subagents in <dir>/agents/ beside agent.md.`);
+	}
 	const name = typeof frontmatter.name === "string" ? frontmatter.name.trim() : "";
 	const description = typeof frontmatter.description === "string" ? frontmatter.description.trim() : "";
 	if (!name || !description) return null;

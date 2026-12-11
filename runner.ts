@@ -559,7 +559,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
           ...process.env,
           // Every launch replaces the caller's private catalog, including continuations.
           [AGENT_SKILLS_DIR_ENV]: skillsDir ?? undefined,
-          [OWNER_CONTEXT_ENV]: JSON.stringify(ownerContext),
+          [OWNER_CONTEXT_ENV]: ownerContext ? JSON.stringify(ownerContext) : undefined,
           PI_SUBAGENT_DENY_AGENTS: deniedAgentNames === undefined
             ? process.env.PI_SUBAGENT_DENY_AGENTS
             : JSON.stringify(deniedAgentNames),

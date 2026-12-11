@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
-  agentIdentity, discoverEffectiveAgentsWithStarter, resolveOwnerSubagents,
+  agentIdentity, discoverAgents, discoverEffectiveAgentsWithStarter, resolveOwnerSubagents,
 } from "../agents.ts";
 
 function setup(t) {
@@ -29,6 +29,34 @@ function write(file, name, body = name) {
 function context(dir) {
   return { version: 1, source: "user", name: "lead", filePath: path.join(dir, "agent.md"), agentsDir: path.join(dir, "agents") };
 }
+
+test("inline subagents are ignored without skipping the agent and warn once per file", t => {
+  const { dir, agents } = setup(t);
+  const file = path.join(agents, "lead.md");
+  fs.writeFileSync(file, `---
+name: lead
+description: Lead agent
+subagents:
+  helper:
+    description: Inline helper
+    systemPrompt: Help the lead.
+---
+Delegate tasks.
+`);
+  const warn = t.mock.method(console, "warn", () => {});
+  for (let i = 0; i < 2; i++) {
+    const catalog = discoverAgents(dir, "user", false).agents;
+    assert.deepEqual(catalog.map(agent => agent.name), ["lead"]);
+    assert.equal(catalog[0].systemPrompt, "Delegate tasks.");
+    assert.equal(catalog[0].subagents, undefined);
+    assert.equal(catalog[0].agentsDir, undefined);
+    assert.equal(warn.mock.callCount(), 1);
+  }
+  const [message] = warn.mock.calls[0].arguments;
+  assert.match(message, /^\[pi-subagent\].*subagents:.*no longer supported/);
+  assert.ok(message.includes(file));
+  assert.match(message, /<dir>\/agents\/ beside agent\.md/);
+});
 
 test("precedence and directory collisions apply independently inside the owner's agents/", t => {
   const { dir, agents } = setup(t);
