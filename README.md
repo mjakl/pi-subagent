@@ -28,7 +28,7 @@ my-project/.pi/agents/
 | **[Folder agents with private skills](#a-folder-agent-with-private-skills)** | Bundle a specialist's playbooks beside its prompt; load them on demand without extra frontmatter. |
 | **[Parallel fan-out](#parallel-fan-out-and-follow-up)** | Send 1–8 assignments in one call, each in an isolated process, up to four running at once. |
 | **[Named sessions](#named-session-semantics)** | Pick up a specialist's investigation later; cross-process locks protect its history. |
-| **[Parent-local workers](#parent-local-workers-experimental)** (experimental) | Give a lead agent private helpers without adding names to everyone else's catalog. |
+| **[Folder-local subagents](#a-lead-with-local-subagents)** | Give a lead agent private helpers without adding names to everyone else's catalog. |
 | **[Models, thinking, and tools](#frontmatter-fields)** | Set a tool allowlist per agent; choose model and thinking defaults or override either per call. |
 | **[Inactivity watchdog](#liveness-timeouts)** | Stop a silent child's process tree without cutting short an active investigation. |
 | **[Delegation guards](#delegation-guards)** | Require project trust, bound depth, prevent cycles, and deny specific agent names. |
@@ -94,29 +94,30 @@ Focus stays on the disabled submit button instead of moving to the error.
 
 After a fix: “Continue `checkout-review` with `review` and check the retry path again.” The reviewer sees its earlier findings in the same named session.
 
-### Parent-local workers (Experimental)
+### A lead with local subagents
 
-```markdown
----
-name: lead
-description: Coordinate a review and weigh the findings.
-tools: read,subagent
-subagents:
-  analyst:
-    description: Trace one correctness question.
-    tools: read,grep,find,ls
-    systemPrompt: Return evidence with paths and line numbers.
----
-Delegate bounded questions to analyst, then assess the evidence yourself.
+```text
+lead/
+├── agent.md
+├── skills/
+│   └── review-plan/SKILL.md
+└── agents/
+    ├── analyst.md
+    └── researcher/
+        ├── agent.md
+        ├── skills/
+        │   └── source-check/SKILL.md
+        └── agents/
+            └── verifier.md
 ```
 
-Only `lead` sees this `analyst`; other agents keep their usual catalogs. Workers don't implicitly copy their owner's settings or skills; see the [full inline worker contract](#parent-local-inline-workers).
+`lead` can use its `review-plan` skill and delegate to `analyst` or `researcher`. In turn, `researcher` can use `source-check` and delegate to `verifier`. It doesn't get `lead`'s skill or its local `analyst`. Write each helper just like [any other agent](#defining-agents), with its instructions in the Markdown body.
 
 ## User Guide
 
 ### Defining agents
 
-Use a flat `<file>.md` or a folder `<dir>/agent.md` with an optional `<dir>/skills/`. Both formats use the same frontmatter. The required `name`, not the filename or folder name, is the call name.
+Use a flat `<file>.md` or a folder `<dir>/agent.md` with optional `skills/` and `agents/` directories beside `agent.md`. Both formats use the same frontmatter. The required `name`, not the filename or folder name, is the call name.
 
 - **User agents:** `~/.pi/agent/agents/`, or `$PI_CODING_AGENT_DIR/agents/` when configured.
 - **Project agents:** the nearest `.pi/agents/` walking up from the working directory. These definitions are repository-controlled and execute like user agents. **Explicit project trust is required**, either recorded in Pi's trust store or supplied with `--approve`. Implicit or session-only trust does not enable them.
@@ -124,6 +125,7 @@ Use a flat `<file>.md` or a folder `<dir>/agent.md` with an optional `<dir>/skil
 | If valid definitions have the same `name`… | Which one runs? |
 | --- | --- |
 | In a trusted project and the user directory | Project wins, regardless of format. |
+| In the selected owner's `agents/` and the user or trusted project directory | Local wins for that owner only. |
 | In one directory, folder vs. flat | Folder wins; a warning identifies both paths. |
 | In one directory, both flat or both folders | First entry name in code-unit order wins; a warning identifies both paths. |
 
@@ -144,7 +146,6 @@ Collisions are resolved within each directory first. Invalid definitions don't c
 | `noTools` | No | `false` | Set to `true` to disable all built-in, extension, and custom tools for this agent. |
 | `sessionPreference` | No | — | Advisory machine-readable hint for the main agent. One of `ephemeral`, `persistent`, or `either`. |
 | `sessionHint` | No | — | Advisory free-form guidance shown to the main agent when choosing whether to pass `session`. |
-| `subagents` | No | — | Map of direct parent-local workers. See the [inline schema](#parent-local-inline-workers). |
 
 The body is appended to Pi's default system prompt. Agent files are reread at delegation time, including named continuations. `noTools: true` takes precedence over `tools`; an allowlist may include extension tools. Session preferences and hints never create, require, or name a session. `sessionHint` works alone; it does not imply a `sessionPreference`.
 
@@ -210,7 +211,7 @@ No session migration is needed. Existing session files, IDs, names, and history 
 
 For agents, extension authors, and maintainers. Everyday use needs none of this.
 
-- **Runtime:** [How subagents run](#how-subagents-run) · [Skill directories](#agent-skill-directories) · [Inline workers](#parent-local-inline-workers) · [Tool API](#tool-api)
+- **Runtime:** [How subagents run](#how-subagents-run) · [Skill directories](#agent-skill-directories) · [Folder-local subagents](#folder-local-subagents) · [Tool API](#tool-api)
 - **Sessions:** [Identity and locking](#named-session-semantics) · [Storage](#session-storage) · [Delegation metadata](#delegation-metadata) · [Initial context](#initial-context)
 - **Operations:** [Timeouts](#liveness-timeouts) · [Result format](#result-format) · [Deny list](#denying-agent-names) · [Guards](#delegation-guards) · [Environment and flags](#environment-variables--cli-flags) · [Verify the package](#verify-the-packed-extension-on-pi-1x)
 
@@ -232,71 +233,27 @@ The main agent receives a concise text summary for each subagent call. Tool call
 
 ### Agent Skill Directories
 
-Discovery inspects only direct entries in an `agents/` directory: regular `*.md` files and directories containing a file named exactly `agent.md` (lowercase). Both formats may be symlinked, as may the definition file and `skills/` inside a folder. Broken links and directories without `agent.md` are ignored. Discovery does not recurse into nested agent definitions.
+Discovery inspects only direct entries in an `agents/` directory: regular `*.md` files and directories containing a file named exactly `agent.md` (lowercase). Both formats may be symlinked, as may the definition file, `skills/`, and `agents/` inside a folder. Broken links and directories without `agent.md` are ignored. Discovery doesn't open a folder's local catalog until that agent runs.
 
 Discovery and starter creation use Pi's interpretation of the config directory, including supported `~` expansion. Older misplaced files under a project-local literal `~/` are neither imported nor migrated.
 
-Only a folder definition can attach its adjacent `skills/`. A flat agent never attaches `agents/skills/`, and inline `subagents:` workers do not inherit their owner's bundle. At launch the runner adds `--skill <absolute-path>` after inherited resource flags if the directory still exists. It does **not** disable normal discovery: Pi loads discovered global/project skills first, so a same-named bundled skill does not shadow them. A parent's explicit `--no-skills` remains in effect for discovery; Pi still loads explicit `--skill` paths, including the bundle.
+Only a folder definition can attach its adjacent `skills/`. Flat agents have no bundle. Local subagents don't inherit their owner's bundle. At launch the runner adds `--skill <absolute-path>` after inherited resource flags if the directory still exists. It does **not** disable normal discovery: Pi loads discovered global/project skills first, so a same-named bundled skill does not shadow them. A parent's explicit `--no-skills` remains in effect for discovery; Pi still loads explicit `--skill` paths, including the bundle.
 
 For nested delegation, `PI_SUBAGENT_AGENT_SKILLS_DIR` is internal, per-launch transport. The runner strips one matching bundled `--skill` from the owner's arguments before forwarding flags. User-supplied skill flags remain inherited, even if the user separately supplied the same path. Each new process gets its own attachment and marker, or neither. Thus `ux` can read its bundled playbook without adding it to a grandchild's skill catalog.
 
 Pi omits skills from the prompt without `read` or `bash`. A folder agent with bundled skills and `noTools: true`, or a non-empty allowlist lacking both tools, produces a deduplicated warning. Catalog visibility is a workflow convenience, **not confidentiality or an OS security boundary**: files remain accessible to processes with filesystem access.
 
-**Migrating a flat definition:** moving `foo.md` to `foo/agent.md` does not change ordinary sessions, which use the agent name. If `foo` owns inline workers, the owner's real path changes, giving those workers new session identities. The `ownerContext` digest covers `agent.md` only, not the contents of `skills/`.
+### Folder-local subagents
 
-### Parent-local inline workers
+A folder agent can have `agents/`, `skills/`, or both. Its `agents/` uses the same [discovery and collision rules](#defining-agents) as the user and project directories. Only direct children are added to its catalog, after user and trusted project agents. For example, in the [lead layout](#a-lead-with-local-subagents), a global `analyst` is shadowed inside `lead` but remains available to `researcher` and the root session. A folder child can have its own `agents/` at any level; the usual [depth and cycle guards](#delegation-guards) still apply.
 
-**EXPERIMENTAL:** The configuration and runtime contract for parent-local inline
-workers may evolve.
+Each launch replaces the caller's `PI_SUBAGENT_OWNER_CONTEXT`. If the selected agent has an `agents/` directory, the runner passes its canonical path, the owner's canonical definition path, name, and user/project source. Otherwise it clears the context. A trusted project agent launched in a different cwd therefore keeps its own local catalog **without granting trust to the target project**.
 
-For the declaration syntax, see the [lead and analyst example](#parent-local-workers-experimental). Owners can define one direct tier of workers.
+The owner rereads its local directory before each turn and tool execution. Add or edit a child definition and the next lookup sees it; editing the owner's `agent.md` doesn't invalidate its running catalog. If the launch context is malformed or the pinned directory disappears, delegation fails rather than falling back to same-named global agents. A folder with `agents/` and `noTools: true` or a non-empty tool allowlist without `subagent` produces a deduplicated warning.
 
-The Markdown body remains the owner's system prompt. Each map key is the worker's
-call name; it must be non-blank without surrounding whitespace. Each value must be
-a settings map with non-blank string `description` and `systemPrompt` fields.
-Optional fields are `model`, `thinking`, `tools`, `noTools`, `inactivityTimeout`,
-`sessionPreference`, and `sessionHint`, with the same defaults and precedence as
-ordinary agents. Workers do **not** implicitly copy all owner settings. For example,
-an omitted model uses the delegator's current model, while tools and startup thinking
-follow the existing CLI fallback rules. Set explicit worker settings when needed.
+Local agents support ephemeral calls and named continuations. Their session IDs, locks, and cycle checks use the direct owner's canonical definition path and name plus the local call name. Two owners can each have an `analyst` without sharing a session. The deny list still matches the **short call name**, including continuations and batches. Catalog visibility is not an OS security boundary; a shell-capable agent can still read files outside its catalog.
 
-Inline settings are validated rather than silently ignored: `model` and `sessionHint`
-must be non-blank strings; `thinking` must be `off`, `minimal`, `low`, `medium`, `high`,
-`xhigh`, or `max`; `noTools` must be boolean; `inactivityTimeout` must be an integer
-between 1 and 2,147,483; and `sessionPreference` must be `ephemeral`, `persistent`, or
-`either` (case-insensitive). `tools` accepts a comma-separated string or an array of
-non-blank strings; empty lists inherit the normal tool configuration. Unknown fields,
-including `name` and nested `subagents`, are rejected. An invalid inline definition
-causes the containing agent file to be skipped with a diagnostic. Existing top-level
-agents without `subagents` keep their previous parsing behavior.
-
-Only the exact selected owner sees these workers in its effective catalog. Local
-workers override same-named ordinary agents for that owner only. Root sessions and
-unrelated agents cannot resolve a private worker by its short name; if an ordinary
-global agent has that name, they still resolve the global one. An inline worker does
-not inherit its owner's private catalog. Each descendant launch clears that context
-or replaces it with the newly selected ordinary agent's own direct workers.
-
-The runner transports an absolute locator for the selected owner, including its
-name, user/project source, and content digest. It does not resolve the definition
-relative to the temporary prompt file or the child's cwd. Thus an owner selected
-from a trusted project remains the same owner even when launched in another cwd;
-this does not approve that other project's configuration. Missing, changed, or
-malformed launch context disables delegation rather than selecting a replacement.
-Relaunch the owner to use an edited definition. Normal named owner continuations
-load the current definition and transport a fresh locator.
-
-Local workers support both ephemeral calls and named continuation under the existing
-persisted-parent contract. Their session IDs, locks, and cycle identities include the
-owner's canonical file path and name, so equal short names under different owners
-remain separate. Moving or renaming an owner creates a different local session
-identity; editing its settings does not. Ordinary global session identities are
-unchanged. Depth, cycle, trust, and `PI_SUBAGENT_DENY_AGENTS` controls still apply;
-the deny list matches the worker's short call name, including continuations and batches.
-
-This is workflow-local visibility, **not confidentiality or an OS security boundary**.
-A shell-capable process can read agent files or bypass the launcher. A read-only tool
-allowlist reduces accidental edits and delegation; it is not a general access policy.
+**Migration:** Moving a flat `analyst.md` to `analyst/agent.md` under the same owner keeps its named sessions if its call name stays the same. Ordinary global sessions likewise use the agent name, not its path. Moving or renaming an *owner*, however, changes the identity of its local children. If you tried the experimental `subagents:` frontmatter, move each worker into the owner's `agents/`, use its map key as `name`, and put its `systemPrompt` in the Markdown body. The old map no longer defines agents.
 
 ### Tool API
 
@@ -501,7 +458,7 @@ PI_SUBAGENT_DENY_AGENTS='["coder-junior","coder-senior"]' pi
 
 These names are illustrative; any agent name can be denied. Matching is case-sensitive, with no wildcard expansion or trimming of configured names. Values must be non-blank strings. Duplicate names are harmless. An unset variable or `[]` preserves unrestricted behavior.
 
-Denied names are omitted from the model-visible available-agent catalog and rejected by the `subagent` tool even if the caller already knows the name. Denial applies after user/project definition precedence, so a project override with the same name remains denied. A batch containing a denied call is rejected before any child starts or session locks are acquired. This also applies to named-session continuation; allowed agents and their continuations remain usable.
+Denied names are omitted from the model-visible available-agent catalog and rejected by the `subagent` tool even if the caller already knows the name. Denial applies to the resolved catalog, so project and folder-local overrides with the same name remain denied. A batch containing a denied call is rejected before any child starts or session locks are acquired. This also applies to named-session continuation; allowed agents and their continuations remain usable.
 
 The extension reads the policy when it loads. Invalid explicit values (including an empty string, malformed JSON, a non-array value, or entries that are not non-blank strings) report an error to stderr and, when available, the UI. No agent catalog is injected, and every `subagent` call fails without child or session setup. Pi itself can continue running. Correct the configuration and reload the extension, or relaunch Pi with a valid value.
 

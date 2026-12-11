@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Define a subagent in `agents/<dir>/agent.md` and optionally bundle private skills in `agents/<dir>/skills/`. These skills load alongside Pi's usual skills without new frontmatter and are not forwarded to grandchildren.
+- Bundle direct subagents in `<dir>/agents/` alongside `skills/`, replacing the experimental inline `subagents:` map. Each child can have its own folder, skills, and local agents. Only the direct owner sees these overrides; it rereads the directory on each lookup without inheriting ancestor catalogs.
 - When definitions in the same directory share a `name`, a folder beats a flat file. Within the same format, the first entry in code-unit order wins, and each collision produces a deduplicated `[pi-subagent]` warning. Previously, the last flat file in locale order won silently. Across scopes, trusted project definitions still beat user definitions.
 
 ## [4.0.0]

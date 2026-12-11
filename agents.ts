@@ -1,7 +1,7 @@
 /**
  * Agent discovery and configuration.
  *
- * Agents are flat Markdown files or folders with agent.md and optional skills/.
+ * Agents are flat Markdown files or folders with agent.md and optional skills/ and agents/ directories.
  * Both use Markdown files with YAML frontmatter that define name, description,
  * optional model/tools/session guidance, and a system prompt body.
  *
@@ -9,10 +9,10 @@
  *   - User agents:    ~/.pi/agent/agents/ by default, or
  *                     $PI_CODING_AGENT_DIR/agents/ when the env var is set
  *   - Project agents: .pi/agents/  (walks up from cwd)
+ *   - Local agents:   the selected folder agent's own agents/ directory
  */
 
 import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -34,20 +34,19 @@ export interface AgentConfig {
 	filePath: string;
 	/** Explicit resource path belonging only to this folder definition. */
 	skillsDir?: string;
-	/** Direct workers are never included in ordinary discovery. */
-	subagents?: AgentConfig[];
-	ownerContext?: OwnerContext;
+	/** Discovered lazily by the selected agent's process. */
+	agentsDir?: string;
 	localOwner?: { name: string; filePath: string };
 }
 
 export const OWNER_CONTEXT_ENV = "PI_SUBAGENT_OWNER_CONTEXT";
 
-interface OwnerContext {
+export interface OwnerContext {
 	version: 1;
+	agentsDir: string;
 	filePath: string;
 	name: string;
 	source: "user" | "project";
-	digest: string;
 }
 
 /** Keep global identities unchanged; local identities include the selected owner. */
@@ -55,10 +54,6 @@ export function agentIdentity(agent: AgentConfig): string {
 	return agent.localOwner
 		? JSON.stringify(["pi-subagent/local/v1", agent.localOwner.filePath, agent.localOwner.name, agent.name])
 		: agent.name;
-}
-
-function contentDigest(content: string): string {
-	return createHash("sha256").update(content).digest("hex");
 }
 
 export interface AgentDiscoveryResult {
@@ -216,9 +211,9 @@ function findNearestProjectAgentsDir(cwd: string): string | null {
 }
 
 /** Parse a single agent markdown file into an AgentConfig. Returns null on skip. */
-function parseAgentFile(filePath: string, source: "user" | "project", selectedContent?: string): AgentConfig | null {
+function parseAgentFile(filePath: string, source: "user" | "project"): AgentConfig | null {
 	let content: string;
-	try { content = selectedContent ?? fs.readFileSync(filePath, "utf-8"); } catch { return null; }
+	try { content = fs.readFileSync(filePath, "utf-8"); } catch { return null; }
 
 	let parsed: { frontmatter: Record<string, unknown>; body: string };
 	try {
@@ -229,21 +224,7 @@ function parseAgentFile(filePath: string, source: "user" | "project", selectedCo
 		return null;
 	}
 
-	try {
-		return parseAgentConfig(parsed.frontmatter ?? {}, parsed.body ?? "", source, filePath, content);
-	} catch (error) {
-		console.warn(`[pi-subagent] Skipping invalid agent file "${filePath}": ${String(error)}`);
-		return null;
-	}
-}
-
-function parseAgentConfig(
-	frontmatter: Record<string, unknown>,
-	body: string,
-	source: "user" | "project",
-	filePath: string,
-	content?: string,
-): AgentConfig | null {
+	const { frontmatter, body } = parsed;
 	const name = typeof frontmatter.name === "string" ? frontmatter.name.trim() : "";
 	const description = typeof frontmatter.description === "string" ? frontmatter.description.trim() : "";
 	if (!name || !description) return null;
@@ -274,22 +255,6 @@ function parseAgentConfig(
 		);
 	}
 
-	let subagents: AgentConfig[] | undefined;
-	let ownerContext: OwnerContext | undefined;
-	if (frontmatter.subagents !== undefined) {
-		if (!isRecord(frontmatter.subagents)) throw new Error("subagents must be a map of local worker names to settings.");
-		const ownerPath = fs.realpathSync(filePath);
-		subagents = Object.entries(frontmatter.subagents).map(([localName, settings]) => {
-			validateLocalSettings(localName, settings);
-			const local = parseAgentConfig(
-				{ ...settings, name: localName }, settings.systemPrompt as string, source, ownerPath,
-			)!;
-			local.localOwner = { name, filePath: ownerPath };
-			return local;
-		});
-		ownerContext = { version: 1, filePath: ownerPath, name, source, digest: contentDigest(content!) };
-	}
-
 	return {
 		name,
 		description,
@@ -303,37 +268,11 @@ function parseAgentConfig(
 		systemPrompt: body,
 		source,
 		filePath,
-		...(subagents ? { subagents, ownerContext } : {}),
 	};
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function validateLocalSettings(name: string, value: unknown): asserts value is Record<string, unknown> {
-	const invalid = (message: string): never => { throw new Error(`subagents.${name}: ${message}`); };
-	if (!name.trim() || name !== name.trim()) invalid("name must be non-blank with no surrounding whitespace.");
-	if (!isRecord(value)) invalid("settings must be a map.");
-	const settings = value as Record<string, unknown>;
-	const fields = new Set(["description", "systemPrompt", "tools", "noTools", "model", "thinking", "inactivityTimeout", "sessionPreference", "sessionHint"]);
-	for (const field of Object.keys(settings)) {
-		if (!fields.has(field)) invalid(`unsupported field "${field}" (nested subagents are not supported).`);
-	}
-	for (const field of ["description", "systemPrompt"]) {
-		if (typeof settings[field] !== "string" || !(settings[field] as string).trim()) invalid(`${field} must be a non-blank string.`);
-	}
-	for (const field of ["model", "sessionHint"]) {
-		if (settings[field] !== undefined && (typeof settings[field] !== "string" || !(settings[field] as string).trim())) invalid(`${field} must be a non-blank string.`);
-	}
-	if (settings.noTools !== undefined && typeof settings.noTools !== "boolean") invalid("noTools must be a boolean.");
-	if (settings.tools !== undefined && typeof settings.tools !== "string" &&
-		!(Array.isArray(settings.tools) && settings.tools.every((tool) => typeof tool === "string" && tool.trim()))) invalid("tools must be a comma-separated string or an array of non-blank strings.");
-	if (settings.thinking !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(settings.thinking as string)) invalid("invalid thinking level.");
-	if (settings.sessionPreference !== undefined &&
-		(typeof settings.sessionPreference !== "string" || !["ephemeral", "persistent", "either"].includes(settings.sessionPreference.trim().toLowerCase()))) invalid("invalid sessionPreference.");
-	if (settings.inactivityTimeout !== undefined &&
-		(typeof settings.inactivityTimeout !== "number" || !Number.isSafeInteger(settings.inactivityTimeout) || settings.inactivityTimeout < 1 || settings.inactivityTimeout > MAX_TIMER_SECONDS)) invalid(`inactivityTimeout must be an integer between 1 and ${MAX_TIMER_SECONDS}.`);
 }
 
 /** Resolve only the exact launch-selected owner, never a same-named replacement. */
@@ -344,13 +283,11 @@ export function resolveOwnerSubagents(raw: string | undefined): AgentConfig[] {
 		if (!isRecord(context) || context.version !== 1 ||
 			typeof context.filePath !== "string" || !path.isAbsolute(context.filePath) ||
 			typeof context.name !== "string" || !context.name.trim() ||
-			(context.source !== "user" && context.source !== "project") ||
-			typeof context.digest !== "string" || !/^[a-f0-9]{64}$/.test(context.digest)) throw new Error("malformed launch locator.");
-		const content = fs.readFileSync(context.filePath, "utf8");
-		if (contentDigest(content) !== context.digest) throw new Error("selected owner file changed since launch.");
-		const owner = parseAgentFile(context.filePath, context.source, content);
-		if (!owner || owner.name !== context.name || !owner.subagents) throw new Error("selected owner is missing or invalid.");
-		return owner.subagents;
+			typeof context.agentsDir !== "string" || !path.isAbsolute(context.agentsDir) ||
+			(context.source !== "user" && context.source !== "project")) throw new Error("malformed launch locator.");
+		if (!isDirectory(context.agentsDir)) throw new Error(`Not a directory: "${context.agentsDir}".`);
+		const localOwner = { name: context.name, filePath: context.filePath };
+		return loadAgentsFromDir(context.agentsDir, context.source, true).map(agent => ({ ...agent, localOwner }));
 	} catch (error) {
 		throw new Error(`Invalid ${OWNER_CONTEXT_ENV}: ${String(error)} Delegation is disabled; relaunch the owner from its current definition.`);
 	}
@@ -396,14 +333,22 @@ function loadFolderAgent(dir: string, source: AgentConfig["source"]): AgentConfi
 			warnOnce(`Agent "${agent.name}" in "${file}" bundles skills, but Pi omits skills without a read or bash tool.`);
 		}
 	}
+	const agentsDir = path.resolve(dir, "agents");
+	if (isDirectory(agentsDir)) {
+		agent.agentsDir = agentsDir;
+		if (agent.noTools || (agent.tools?.length && !agent.tools.includes("subagent"))) {
+			warnOnce(`Agent "${agent.name}" in "${file}" bundles local subagents in agents/, but its tool configuration disables subagent.`);
+		}
+	}
 	return agent;
 }
 
 /** Resolve collisions within this directory before merging scopes. */
-function loadAgentsFromDir(dir: string, source: AgentConfig["source"]): AgentConfig[] {
+function loadAgentsFromDir(dir: string, source: AgentConfig["source"], required = false): AgentConfig[] {
 	const folders: AgentConfig[] = [];
 	const flat: AgentConfig[] = [];
-	for (const name of directoryEntries(dir).sort()) {
+	const entries = required ? fs.readdirSync(dir) : directoryEntries(dir);
+	for (const name of entries.sort()) {
 		const entry = path.join(dir, name);
 		if (isDirectory(entry)) {
 			const agent = loadFolderAgent(entry, source);

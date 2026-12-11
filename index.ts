@@ -802,7 +802,7 @@ export default function (pi: ExtensionAPI) {
   // Inject available agents into the system prompt.
   pi.on("before_agent_start", async (event, ctx) => {
     if (!canDelegate || denyPolicy.error || !pi.getActiveTools().includes("subagent")) return;
-    // Revalidate the selected owner so a changed file cannot leave a stale private catalog.
+    // Refresh the owner's direct children for this turn; never advertise a stale local catalog.
     if (ownerContext !== undefined) {
       try {
         discoveredAgents = discoverEffectiveAgentsWithStarter(
