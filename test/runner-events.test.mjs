@@ -83,6 +83,7 @@ test("deduplicates assistant messages repeated across message_end, turn_end, and
   processPiEvent({ type: "agent_end", messages: [message] }, result);
 
   assert.equal(result.messages.length, 1);
+  assert.equal(result.model, "test-model");
   assert.equal(result.usage.turns, 1);
   assert.equal(result.usage.input, 1);
   assert.equal(result.usage.output, 2);

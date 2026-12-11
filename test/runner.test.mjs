@@ -530,7 +530,8 @@ test("runAgent propagates per-call thinking and inherits the exact parent model"
 
   try {
     const result = runJson();
-    assert.equal(result.model, "child-resolved-model");
+    assert.equal(result.model, "openrouter/openrouter/free");
+    assert.equal(result.thinking, "off");
     const childArgv = JSON.parse(result.messages[0].content[0].text);
     const modelIndex = childArgv.indexOf("--model");
     assert.notEqual(modelIndex, -1);
