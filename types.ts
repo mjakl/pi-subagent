@@ -50,6 +50,7 @@ export interface SingleResult {
 	stderrTruncated?: boolean;
 	usage: UsageStats;
 	model?: string;
+	thinking?: string;
 	stopReason?: string;
 	errorMessage?: string;
 	sawAgentStart?: boolean;

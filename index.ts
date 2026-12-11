@@ -39,7 +39,7 @@ import { formatCallsSummary, writeOutputArtifact } from "./output.ts";
 import { renderCall, renderResult } from "./render.ts";
 import { parseInheritedCliArgs, selectInheritedPiArgv } from "./runner-cli.js";
 import { getDefaultSessionDirPath, resolveChildSessionDir } from "./session-paths.ts";
-import { mapConcurrent, runAgent, type ParentModel } from "./runner.ts";
+import { mapConcurrent, resolveInitialModel, resolveInitialThinking, runAgent, type ParentModel } from "./runner.ts";
 import { acquireSessionLocks, releaseSessionLocks, type SessionLockTarget } from "./session-lock.ts";
 import {
   type CallThinkingLevel,
@@ -71,7 +71,7 @@ const SESSION_ID_NAMESPACE = "pi-subagent/v1";
 const SESSION_ID_PREFIX = "subagent.";
 const SESSION_HANDLE_MAX_LENGTH = 120;
 const inheritedPiArgv = selectInheritedPiArgv(process.argv, process.env);
-const inheritedSessionDir = parseInheritedCliArgs(inheritedPiArgv).sessionDir;
+const inheritedCliArgs = parseInheritedCliArgs(inheritedPiArgv);
 
 // ---------------------------------------------------------------------------
 // Tool parameter schema
@@ -672,7 +672,12 @@ function getCycleViolations(
   return Array.from(requestedNames).filter((name) => stackSet.has(name));
 }
 
-function makePlaceholderResult(call: NormalizedCall): SingleResult {
+function makePlaceholderResult(
+  call: NormalizedCall,
+  agent: AgentConfig | undefined,
+  parentModel: ParentModel | undefined,
+  { fallbackProvider, fallbackModel, fallbackThinking }: typeof inheritedCliArgs,
+): SingleResult {
   return {
     callIndex: call.index,
     agent: call.agent,
@@ -684,7 +689,8 @@ function makePlaceholderResult(call: NormalizedCall): SingleResult {
     messages: [],
     stderr: "",
     usage: emptyUsage(),
-    model: call.model,
+    model: resolveInitialModel(call.model, agent?.model, parentModel, fallbackProvider, fallbackModel),
+    thinking: resolveInitialThinking(call.thinking, agent?.thinking, fallbackThinking),
   };
 }
 
@@ -929,7 +935,7 @@ Choose an agent outside this stack or finish the task without delegating.`,
         for (const call of calls) {
           if (call.session) {
             call.persistentSessionDir = resolveChildSessionDir(
-              call.effectiveCwd, inheritedSessionDir, runtimeSessionDir,
+              call.effectiveCwd, inheritedCliArgs.sessionDir, runtimeSessionDir,
             );
           }
         }
@@ -1028,7 +1034,10 @@ Choose an agent outside this stack or finish the task without delegating.`,
     onUpdate: ((partial: any) => void) | undefined,
     makeDetails: ReturnType<typeof makeDetailsFactory>,
   ) {
-    const allResults: SingleResult[] = calls.map(makePlaceholderResult);
+    const placeholderFor = (call: NormalizedCall) => makePlaceholderResult(
+      call, agents.find((agent) => agent.name === call.agent), parentModel, inheritedCliArgs,
+    );
+    const allResults = calls.map(placeholderFor);
 
     const emitProgress = () => {
       if (!onUpdate) return;
@@ -1099,7 +1108,7 @@ Choose an agent outside this stack or finish the task without delegating.`,
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             result = {
-              ...makePlaceholderResult(call),
+              ...placeholderFor(call),
               exitCode: 1,
               stderr: message,
               stopReason: "error",

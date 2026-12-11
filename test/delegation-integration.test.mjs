@@ -474,6 +474,27 @@ test("real Pi persists only new named origins, bound to the child header and imm
   assert.deepEqual(fs.readdirSync(fixture.tmp).filter((name) => name.startsWith("pi-subagent-")), [], "runner temporary resources cleaned up");
 });
 
+test("subagent results report launch settings from the first update through completion", async (t) => {
+  const fixture = setup(t);
+  fs.writeFileSync(path.join(fixture.agentDir, "agents", "worker.md"),
+    "---\nname: worker\ndescription: Configured worker\nmodel: deterministic\nthinking: off\n---\nWorker instructions.\n");
+  const rpc = fixture.start({ thinking: "low" });
+  await rpc.command("set_model", { provider: "delegation-test", modelId: "reasoning" });
+  const completed = results(await rpc.prompt({ tag: "launch-settings", calls: [
+    childCall("configured"), childCall("inherited", { agent: "leaf" }),
+  ] }));
+
+  const first = rpc.events.find(event => event.type === "tool_execution_update" && event.toolName === "subagent");
+  const initial = first.partialResult.details.results;
+  assert.ok(initial.every(result => result.exitCode === -1 && result.messages.length === 0));
+  for (const batch of [initial, completed]) {
+    assert.deepEqual(batch.map(({ model, thinking }) => [model, thinking]), [
+      ["delegation-test/deterministic", "off"],
+      ["delegation-test/reasoning", "low"],
+    ]);
+  }
+});
+
 test("real Pi preserves thinking precedence and delegation metadata across named continuations", { timeout: 120_000 }, async (t) => {
   const fixture = setup(t, { workerThinking: "high" });
   const rpc = fixture.start({ model: "reasoning", thinking: "low" });

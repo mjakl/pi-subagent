@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveCliModel } from "@earendil-works/pi-coding-agent";
-import { buildModelArgs } from "../runner.ts";
+import { buildModelArgs, resolveInitialModel, resolveInitialThinking } from "../runner.ts";
 
 const models = [
   { provider: "anthropic", id: "claude-test", name: "Claude test" },
@@ -62,4 +62,22 @@ test("effective parent inheritance remains fully qualified, including slash IDs"
     assert.deepEqual(args, ["--model", `${parent.provider}/${parent.id}`]);
     assert.equal(resolve(args).model, parent);
   }
+});
+
+test("initial model prefers call, agent, effective parent, then startup selection", () => {
+  const parent = { provider: "parent", id: "nested/id" };
+  assert.equal(resolveInitialModel("call", "agent", parent, "startup", "default"), "startup/call");
+  assert.equal(resolveInitialModel(undefined, "other/agent", parent, "startup", "default"), "other/agent");
+  assert.equal(resolveInitialModel(undefined, undefined, parent, "startup", "default"), "parent/nested/id");
+  assert.equal(resolveInitialModel(undefined, undefined, undefined, "startup", "default"), "startup/default");
+  assert.equal(resolveInitialModel(undefined, undefined, undefined, "startup", "other/model"), "other/model");
+  assert.equal(resolveInitialModel(undefined, undefined, undefined, undefined, "bare"), "bare");
+  assert.equal(resolveInitialModel(undefined, undefined, undefined, "startup", undefined), undefined);
+});
+
+test("initial thinking prefers call, agent, then startup level", () => {
+  assert.equal(resolveInitialThinking("off", "high", "low"), "off");
+  assert.equal(resolveInitialThinking(undefined, "high", "low"), "high");
+  assert.equal(resolveInitialThinking(undefined, undefined, "low"), "low");
+  assert.equal(resolveInitialThinking(undefined, undefined, undefined), undefined);
 });

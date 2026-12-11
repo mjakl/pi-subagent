@@ -192,6 +192,28 @@ function formatParentModel(parentModel: ParentModel | undefined): string | undef
   return parentModel ? `${parentModel.provider}/${parentModel.id}` : undefined;
 }
 
+/** Model selection at launch, before Pi resolves aliases or raw slash IDs. */
+export function resolveInitialModel(
+  callModel: string | undefined,
+  agentModel: string | undefined,
+  parentModel: ParentModel | undefined,
+  fallbackProvider: string | undefined,
+  fallbackModel: string | undefined,
+): string | undefined {
+  const model = callModel ?? agentModel ?? formatParentModel(parentModel) ?? fallbackModel;
+  return model !== undefined && fallbackProvider && !model.includes("/")
+    ? `${fallbackProvider}/${model}`
+    : model;
+}
+
+export function resolveInitialThinking(
+  callThinking: string | undefined,
+  agentThinking: string | undefined,
+  fallbackThinking: string | undefined,
+): string | undefined {
+  return callThinking ?? agentThinking ?? fallbackThinking;
+}
+
 export function buildModelArgs(
   callModel: string | undefined,
   agentModel: string | undefined,
@@ -272,7 +294,7 @@ export function buildPiArgs(
     inheritedCliArgs.fallbackModel,
   ));
 
-  const thinking = callThinking ?? agent.thinking ?? inheritedCliArgs.fallbackThinking;
+  const thinking = resolveInitialThinking(callThinking, agent.thinking, inheritedCliArgs.fallbackThinking);
   if (thinking) args.push("--thinking", thinking);
 
   if (agent.noTools === true) {
@@ -410,32 +432,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
     };
   }
 
-  const needsParentSnapshot = initialContext === "parent" && (!session || session.created);
-  if (needsParentSnapshot && (!parentSessionSnapshotJsonl || !parentSessionSnapshotJsonl.trim())) {
-    const message =
-      "Cannot run with initialContext=\"parent\": missing parent session snapshot context.";
-    return {
-      callIndex,
-      agent: agentName,
-      agentSource: agent.source,
-      prompt,
-      initialContext,
-      session,
-      exitCode: 1,
-      messages: [],
-      stderr: message,
-      usage: emptyUsage(),
-      model: callModel ?? agent.model,
-      stopReason: "error",
-      errorMessage: message,
-    };
-  }
-
-  const inactivityTimeoutMs = resolveInactivityTimeoutMs(
-    callInactivityTimeoutMs,
-    agent.inactivityTimeout,
-  );
-
   const result: SingleResult = {
     callIndex,
     agent: agentName,
@@ -447,8 +443,27 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
     messages: [],
     stderr: "",
     usage: emptyUsage(),
-    model: callModel ?? agent.model,
+    model: resolveInitialModel(callModel, agent.model, parentModel, inheritedCliArgs.fallbackProvider, inheritedCliArgs.fallbackModel),
+    thinking: resolveInitialThinking(callThinking, agent.thinking, inheritedCliArgs.fallbackThinking),
   };
+
+  const needsParentSnapshot = initialContext === "parent" && (!session || session.created);
+  if (needsParentSnapshot && (!parentSessionSnapshotJsonl || !parentSessionSnapshotJsonl.trim())) {
+    const message =
+      "Cannot run with initialContext=\"parent\": missing parent session snapshot context.";
+    return {
+      ...result,
+      exitCode: 1,
+      stderr: message,
+      stopReason: "error",
+      errorMessage: message,
+    };
+  }
+
+  const inactivityTimeoutMs = resolveInactivityTimeoutMs(
+    callInactivityTimeoutMs,
+    agent.inactivityTimeout,
+  );
 
   if (signal?.aborted) {
     return normalizeCompletedResult(result, true);
