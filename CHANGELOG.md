@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Mark every RPC child as one-shot for Pi Processes, including named sessions. Prefer explicit completion when available. Automatic resumption with a job report requires a compatible Pi Processes version. Silent holds still count toward `inactivityTimeout`.
+- Clarify that each child exits at settlement and named sessions preserve only history. Silent settlement holds count toward `inactivityTimeout`.
 
 ## [5.0.0]
 

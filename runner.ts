@@ -492,11 +492,10 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
     const childSystemPrompt = [
       agent.systemPrompt,
       "## Subagent runtime\n\n" +
-        "This one-shot process exits when Pi settles, even in a named session. " +
-        "If a process tool offers an explicit completion action, use it for required results before returning. " +
-        "Otherwise, only if it guarantees resumption for this run, end your turn and inspect the exit report when resumed. " +
-        "Do not poll or guess completion from log patterns. Inspect all required results before claiming success. " +
-        "Probe the service itself for readiness and stop temporary services you started before finishing.",
+        "This one-shot process exits when Pi settles. Named sessions preserve only history. " +
+        "You may yield your turn with work pending only if a tool guarantees continuation before settlement. " +
+        "Do not count on another turn after settlement. Inspect all required results before claiming success. " +
+        "Stop temporary services you started before finishing.",
     ].filter(Boolean).join("\n\n");
     const promptFile = writePromptToTempFile(agent.name, childSystemPrompt);
     promptTmpDir = promptFile.dir;
@@ -573,8 +572,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
           [SUBAGENT_PREVENT_CYCLES_ENV]: preventCycles ? "1" : "0",
           [SUBAGENT_TEMP_PARENT_SESSION_ENV]: !session && initialContext === "parent" ? "1" : "0",
           [PI_OFFLINE_ENV]: "1",
-          // Named sessions persist history, not the RPC process.
-          PI_PROCESSES_ONE_SHOT: "1",
         },
       });
 

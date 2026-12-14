@@ -24,15 +24,11 @@ An inherited `--system-prompt` that names an existing readable file is resolved 
 
 The main agent receives a concise text summary for each subagent call. Tool calls, usage, generated session IDs, and creation metadata are available to the TUI and tool result details; the text summary includes only the logical `session` handle in the call header when one was provided.
 
-### Background jobs and settlement
+### Child lifetime and settlement
 
-Every call launches a one-shot RPC child. A named session preserves history, not a live process. The runner sets `PI_PROCESSES_ONE_SHOT=1` for every child, including continuations, and keeps RPC open through `agent_settled`, not just the first `agent_end`.
+Every call launches a one-shot RPC child. The runner keeps RPC open through `agent_settled`, not just the first `agent_end`. The child exits at settlement, even for named sessions. Only history persists between calls.
 
-Pi Processes is optional. **Updating pi-subagent alone does not enable automatic resumption.** If the process tool offers an explicit completion action, use it for required results before returning. Pi Processes v4 advertises RPC notifications, but they do not keep a one-shot child alive.
-
-Without an explicit completion action, end the turn with work pending only if the tool guarantees resumption for this run. Compatible versions can keep the child alive until the first job exits and resume it with an exit report. This hold is cancellable, has a safety limit, and remains subject to [caller timeouts](#liveness-timeouts). Long-lived Pi sessions handle jobs asynchronously.
-
-Inspect results for **all** required jobs before reporting success. Don't poll for completion or guess from log patterns. Probe the service itself for readiness, then stop temporary services after use.
+Yield a turn with work pending only if a tool guarantees continuation before settlement. Don't rely on another turn after settlement. Inspect all required results before reporting success and stop any temporary services you started.
 
 ## Agent Skill Directories
 
@@ -298,7 +294,7 @@ Internal env vars managed by the extension and propagated to child processes:
 - `PI_SUBAGENT_STACK` (JSON array of ancestor identities: ordinary agent names or owner-qualified local identities)
 - `PI_SUBAGENT_PREVENT_CYCLES`
 
-Recommended integration note: if another extension needs to detect whether it is running inside a delegated subagent process, check `PI_SUBAGENT_DEPTH`. Treat `PI_SUBAGENT_DEPTH > 0` as "this pi process is a subagent".
+`PI_SUBAGENT_DEPTH > 0` identifies a delegated [one-shot child](#child-lifetime-and-settlement) that exits at settlement, including when creating or continuing a named session.
 
 ## Environment Variables & CLI Flags
 
@@ -314,7 +310,6 @@ Recommended integration note: if another extension needs to detect whether it is
 | `--[no-]subagent-prevent-cycles`, `PI_SUBAGENT_PREVENT_CYCLES` | Control the ancestor cycle check (on by default). |
 | `PI_SUBAGENT_DEPTH`, `PI_SUBAGENT_STACK` | Current depth and ancestor identities, maintained by the runner. |
 | `PI_SUBAGENT_AGENT_SKILLS_DIR`, `PI_SUBAGENT_OWNER_CONTEXT`, `PI_SUBAGENT_DELEGATION`, `PI_SUBAGENT_TEMP_PARENT_SESSION` | Internal launch state, not user configuration or persisted authorization. |
-| `PI_PROCESSES_ONE_SHOT` | Set to `1` for all child RPC launches, including named sessions. See [Background jobs and settlement](#background-jobs-and-settlement). |
 | `PI_OFFLINE` | Set to `1` for launched children. |
 
 ## Verify the packed extension on Pi 1.x
