@@ -225,10 +225,12 @@ test("real Pi resumes a one-shot named child with a report before settlement", a
     export default function (pi) {
       if (process.env.PI_PROCESSES_ONE_SHOT !== "1") return;
       let reported = false;
-      pi.on("agent_before_settle", async () => {
+      pi.on("agent_end", async () => {
+        if (!reported) await new Promise(resolve => setTimeout(resolve, 400));
+      });
+      pi.on("agent_before_settle", () => {
         if (reported) return;
         reported = true;
-        await new Promise(resolve => setTimeout(resolve, 400));
         return {
           entries: [{ type: "custom_message", customType: "job-report", display: false,
             content: JSON.stringify({ tag: "job-exited" }) }],

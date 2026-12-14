@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Mark every RPC child as one-shot for Pi Processes, including named sessions. Subagents can now end a turn and resume with a job report before settlement when the process tool supports it. Silent holds still count toward `inactivityTimeout`.
+- Mark every RPC child as one-shot for Pi Processes, including named sessions. Prefer explicit completion when available. Automatic resumption with a job report requires a compatible Pi Processes version. Silent holds still count toward `inactivityTimeout`.
 
 ## [5.0.0]
 

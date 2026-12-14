@@ -28,9 +28,11 @@ The main agent receives a concise text summary for each subagent call. Tool call
 
 Every call launches a one-shot RPC child. A named session preserves history, not a live process. The runner sets `PI_PROCESSES_ONE_SHOT=1` for every child, including continuations, and keeps RPC open through `agent_settled`, not just the first `agent_end`.
 
-Pi Processes is optional. Its event-driven version uses `agent_before_settle` in print/JSON mode and explicitly marked one-shot RPC runs. With jobs still running, the child can end its turn. The hook holds settlement until the first job exits, then Pi automatically resumes the agent with an exit report. Long-lived Pi sessions handle jobs asynchronously without holding settlement. Follow the installed tool's guidance for the current mode; older versions may require explicit completion steps instead.
+Pi Processes is optional. **Updating pi-subagent alone does not enable automatic resumption.** If the process tool offers an explicit completion action, use it for required results before returning. Pi Processes v4 advertises RPC notifications, but they do not keep a one-shot child alive.
 
-Inspect results for **all** required jobs before reporting success. Don't poll for completion or guess from log patterns. Probe the service itself for readiness, then stop temporary services after use. An idle server with no exit planned can hold the call open indefinitely without a [timeout](#liveness-timeouts).
+Without an explicit completion action, end the turn with work pending only if the tool guarantees resumption for this run. Compatible versions can keep the child alive until the first job exits and resume it with an exit report. This hold is cancellable, has a safety limit, and remains subject to [caller timeouts](#liveness-timeouts). Long-lived Pi sessions handle jobs asynchronously.
+
+Inspect results for **all** required jobs before reporting success. Don't poll for completion or guess from log patterns. Probe the service itself for readiness, then stop temporary services after use.
 
 ## Agent Skill Directories
 

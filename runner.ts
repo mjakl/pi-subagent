@@ -493,8 +493,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
       agent.systemPrompt,
       "## Subagent runtime\n\n" +
         "This one-shot process exits when Pi settles, even in a named session. " +
-        "If a process tool is available, follow its guidance for this mode. If it promises automatic resumption, " +
-        "you may end your turn and resume with the exit report before settlement. " +
+        "If a process tool offers an explicit completion action, use it for required results before returning. " +
+        "Otherwise, only if it guarantees resumption for this run, end your turn and inspect the exit report when resumed. " +
         "Do not poll or guess completion from log patterns. Inspect all required results before claiming success. " +
         "Probe the service itself for readiness and stop temporary services you started before finishing.",
     ].filter(Boolean).join("\n\n");

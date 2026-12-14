@@ -717,12 +717,12 @@ test("runAgent appends finite runtime guidance across child session paths", () =
       const [instructions, guidance] = prompt.append.split("## Subagent runtime\n\n");
       assert.equal(instructions, agentPrompt ? agentPrompt + "\n\n" : "");
       assert.match(guidance, /one-shot.*settles.*named session/);
-      assert.match(guidance, /If a process tool is available, follow its guidance for this mode/);
-      assert.match(guidance, /If it promises automatic resumption.*end your turn.*exit report before settlement/);
+      assert.match(guidance, /If a process tool offers an explicit completion action, use it for required results before returning\. Otherwise,/);
+      assert.match(guidance, /only if it guarantees resumption for this run.*end your turn.*inspect the exit report when resumed/);
       assert.match(guidance, /Do not poll or guess completion from log patterns/);
       assert.match(guidance, /Inspect all required results before claiming success/);
       assert.match(guidance, /Probe the service itself for readiness.*stop temporary services/);
-      assert.doesNotMatch(guidance, /blocking waits|after your final response/);
+      assert.doesNotMatch(guidance, /blocking waits|after your final response|promises automatic resumption/);
     }
   } finally {
     cleanup();
