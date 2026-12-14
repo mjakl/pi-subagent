@@ -672,7 +672,7 @@ test("runAgent appends finite runtime guidance across child session paths", () =
       const text = JSON.stringify({
         append: index < 0 ? null : fs.readFileSync(process.argv[index + 1], "utf8"),
         replacesBase: process.argv.includes("--system-prompt"),
-        oneShot: process.env.PI_PROCESSES_ONE_SHOT,
+        depth: process.env.PI_SUBAGENT_DEPTH,
       });
       const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop", timestamp: 1 };
       process.stdout.write(JSON.stringify({ type: "message_end", message }) + "\\n");
@@ -681,7 +681,6 @@ test("runAgent appends finite runtime guidance across child session paths", () =
     } else {
       const { runAgent } = await import(${JSON.stringify(moduleUrl)});
       const results = [];
-      process.env.PI_PROCESSES_ONE_SHOT = "0";
       for (const [i, item] of ${JSON.stringify(cases)}.entries()) {
         results.push(await runAgent({
           cwd: process.cwd(),
@@ -712,17 +711,15 @@ test("runAgent appends finite runtime guidance across child session paths", () =
       assert.equal(result.exitCode, 0);
       const prompt = JSON.parse(result.messages.at(-1).content[0].text);
       const agentPrompt = cases[i].systemPrompt ?? "Agent-specific instructions.";
-      assert.equal(prompt.oneShot, "1");
+      assert.equal(prompt.depth, String((cases[i].parentDepth ?? 0) + 1));
       assert.equal(prompt.replacesBase, false);
       const [instructions, guidance] = prompt.append.split("## Subagent runtime\n\n");
       assert.equal(instructions, agentPrompt ? agentPrompt + "\n\n" : "");
-      assert.match(guidance, /one-shot.*settles.*named session/);
-      assert.match(guidance, /If a process tool offers an explicit completion action, use it for required results before returning\. Otherwise,/);
-      assert.match(guidance, /only if it guarantees resumption for this run.*end your turn.*inspect the exit report when resumed/);
-      assert.match(guidance, /Do not poll or guess completion from log patterns/);
+      assert.match(guidance, /one-shot.*exits when Pi settles.*Named sessions preserve only history/);
+      assert.match(guidance, /yield your turn.*only if a tool guarantees continuation before settlement/);
+      assert.match(guidance, /Do not count on another turn after settlement/);
       assert.match(guidance, /Inspect all required results before claiming success/);
-      assert.match(guidance, /Probe the service itself for readiness.*stop temporary services/);
-      assert.doesNotMatch(guidance, /blocking waits|after your final response|promises automatic resumption/);
+      assert.match(guidance, /Stop temporary services you started/);
     }
   } finally {
     cleanup();

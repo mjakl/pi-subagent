@@ -217,36 +217,35 @@ function setup(t, { workerThinking } = {}) {
   };
 }
 
-test("real Pi resumes a one-shot named child with a report before settlement", async t => {
+test("real Pi continues a named child before settlement", async t => {
   const fixture = setup(t);
-  // Simulate the optional process extension, not Pi's settlement or RPC events.
-  const hook = path.join(fixture.dir, "job-report.ts");
+  const hook = path.join(fixture.dir, "test-continuation.ts");
   fs.writeFileSync(hook, `
     export default function (pi) {
-      if (process.env.PI_PROCESSES_ONE_SHOT !== "1") return;
-      let reported = false;
+      if (!(Number(process.env.PI_SUBAGENT_DEPTH) > 0)) return;
+      let continued = false;
       pi.on("agent_end", async () => {
-        if (!reported) await new Promise(resolve => setTimeout(resolve, 400));
+        if (!continued) await new Promise(resolve => setTimeout(resolve, 400));
       });
       pi.on("agent_before_settle", () => {
-        if (reported) return;
-        reported = true;
+        if (continued) return;
+        continued = true;
         return {
-          entries: [{ type: "custom_message", customType: "job-report", display: false,
-            content: JSON.stringify({ tag: "job-exited" }) }],
+          entries: [{ type: "custom_message", customType: "test-continuation", display: false,
+            content: JSON.stringify({ tag: "second-turn" }) }],
           continue: true,
         };
       });
     }
   `);
   const rpc = fixture.start({ extraArgs: ["--extension", hook] });
-  const end = await rpc.prompt({ tag: "parent", calls: [childCall("job-running", { session: "work" })] });
+  const end = await rpc.prompt({ tag: "parent", calls: [childCall("first-turn", { session: "work" })] });
   const [child] = results(end);
   assert.equal(child.sawAgentSettled, true);
-  assert.deepEqual(child.messages.map(message => message.content[0].text), ["fixture:job-running", "fixture:job-exited"]);
+  assert.deepEqual(child.messages.map(message => message.content[0].text), ["fixture:first-turn", "fixture:second-turn"]);
   const summary = nestedTool(end).content[0].text;
-  assert.match(summary, /fixture:job-exited/);
-  assert.doesNotMatch(summary, /fixture:job-running/);
+  assert.match(summary, /fixture:second-turn/);
+  assert.doesNotMatch(summary, /fixture:first-turn/);
 });
 
 test("a tools-scoped worker does not receive the parent's delegation catalog", async (t) => {
@@ -321,6 +320,7 @@ test("real Pi loads the package manifest and continues a named child after paren
   assert.equal(first.session.created, true);
   const launched = fixture.observation("package-child-first");
   assert.notEqual(launched.pid, fixture.observation("first-package-call").pid);
+  assert.equal(launched.depth, "1");
   assert.equal(launched.sessionId, first.session.id);
   assert.match(launched.systemPrompt, /<subagents>\n- \*\*/);
   const before = jsonl(launched.file);
@@ -334,6 +334,7 @@ test("real Pi loads the package manifest and continues a named child after paren
   assert.equal(continued.session.created, false);
   assert.equal(continued.session.id, first.session.id);
   const continuing = fixture.observation("package-child-second");
+  assert.equal(continuing.depth, "1");
   assert.equal(continuing.file, launched.file);
   assert.match(JSON.stringify(continuing.contextMessages), /fixture:package-child-first/, "the resumed child sees the prior response");
   const after = jsonl(continuing.file);
