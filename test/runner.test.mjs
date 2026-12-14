@@ -656,7 +656,6 @@ test("runAgent delivers CLI-like prompts verbatim through stdin", () => {
 
 test("runAgent appends finite runtime guidance across child session paths", () => {
   const { moduleUrl, harnessPath, runJson, cleanup } = createRunnerProcessHarness("runtime-prompt");
-  const guidance = "Your runtime shuts down after your final response. Finish required commands and inspect their results before returning. Use explicit or blocking waits where available; do not rely on notifications after your final response. Stop temporary services you started for your own work before returning. For a test server: start it, wait for readiness (not exit), run tests, wait for test completion and inspect results, stop the server, then respond.";
   const cases = [
     { initialContext: "empty", systemPrompt: "" },
     { initialContext: "parent", systemPrompt: "  Keep agent instructions verbatim.\n" },
@@ -673,6 +672,7 @@ test("runAgent appends finite runtime guidance across child session paths", () =
       const text = JSON.stringify({
         append: index < 0 ? null : fs.readFileSync(process.argv[index + 1], "utf8"),
         replacesBase: process.argv.includes("--system-prompt"),
+        oneShot: process.env.PI_PROCESSES_ONE_SHOT,
       });
       const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop", timestamp: 1 };
       process.stdout.write(JSON.stringify({ type: "message_end", message }) + "\\n");
@@ -681,6 +681,7 @@ test("runAgent appends finite runtime guidance across child session paths", () =
     } else {
       const { runAgent } = await import(${JSON.stringify(moduleUrl)});
       const results = [];
+      process.env.PI_PROCESSES_ONE_SHOT = "0";
       for (const [i, item] of ${JSON.stringify(cases)}.entries()) {
         results.push(await runAgent({
           cwd: process.cwd(),
@@ -711,10 +712,17 @@ test("runAgent appends finite runtime guidance across child session paths", () =
       assert.equal(result.exitCode, 0);
       const prompt = JSON.parse(result.messages.at(-1).content[0].text);
       const agentPrompt = cases[i].systemPrompt ?? "Agent-specific instructions.";
-      assert.deepEqual(prompt, {
-        append: [agentPrompt, "## Subagent runtime\n\n" + guidance].filter(Boolean).join("\n\n"),
-        replacesBase: false,
-      });
+      assert.equal(prompt.oneShot, "1");
+      assert.equal(prompt.replacesBase, false);
+      const [instructions, guidance] = prompt.append.split("## Subagent runtime\n\n");
+      assert.equal(instructions, agentPrompt ? agentPrompt + "\n\n" : "");
+      assert.match(guidance, /one-shot.*settles.*named session/);
+      assert.match(guidance, /If a process tool offers an explicit completion action, use it for required results before returning\. Otherwise,/);
+      assert.match(guidance, /only if it guarantees resumption for this run.*end your turn.*inspect the exit report when resumed/);
+      assert.match(guidance, /Do not poll or guess completion from log patterns/);
+      assert.match(guidance, /Inspect all required results before claiming success/);
+      assert.match(guidance, /Probe the service itself for readiness.*stop temporary services/);
+      assert.doesNotMatch(guidance, /blocking waits|after your final response|promises automatic resumption/);
     }
   } finally {
     cleanup();
@@ -1177,16 +1185,18 @@ test("runAgent resets inactivity only for child stdout activity", () => {
   }
 });
 
-test("runAgent enforces an explicitly configured wall-clock timeout", () => {
+test("runAgent enforces wall-clock and inactivity timeouts during silent settlement holds", () => {
   const { moduleUrl, harnessPath, runJson, cleanup } = createRunnerProcessHarness("timeout");
 
   fs.writeFileSync(
     harnessPath,
     `if (process.argv.includes("--mode")) {
+      const message = { role: "assistant", content: [{ type: "text", text: "job started" }], stopReason: "stop" };
+      process.stdout.write(JSON.stringify({ type: "agent_end", messages: [message] }) + "\\n");
       setInterval(() => {}, 1000);
     } else {
       const { runAgent } = await import(${JSON.stringify(moduleUrl)});
-      const result = await runAgent({
+      const run = (timers) => runAgent({
         cwd: process.cwd(),
         agents: [{ name: "hang", description: "hang", source: "user", systemPrompt: "" }],
         callIndex: 0,
@@ -1197,20 +1207,24 @@ test("runAgent enforces an explicitly configured wall-clock timeout", () => {
         parentAgentStack: [],
         maxDepth: 3,
         preventCycles: true,
-        timeoutMs: 100,
+        ...timers,
         makeDetails: (results) => ({ kind: "pi-subagent", projectAgentsDir: null, results }),
       });
-      process.stdout.write(JSON.stringify(result));
+      process.stdout.write(JSON.stringify([await run({ timeoutMs: 500 }), await run({ inactivityTimeoutMs: 500 })]));
     }`,
   );
 
   try {
-    const result = runJson();
-
-    assert.equal(result.exitCode, 1);
-    assert.equal(result.processError, true);
-    assert.equal(result.stopReason, "error");
-    assert.match(result.errorMessage, /configured 0\.1s run timeout/);
+    const [wall, idle] = runJson();
+    for (const result of [wall, idle]) {
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.processError, true);
+      assert.equal(result.stopReason, "error");
+      assert.equal(result.sawAgentEnd, true);
+      assert.equal(result.messages.at(-1).content[0].text, "job started");
+    }
+    assert.match(wall.errorMessage, /configured 0\.5s run timeout/);
+    assert.match(idle.errorMessage, /inactivity timeout/);
   } finally {
     cleanup();
   }

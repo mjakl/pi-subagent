@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Mark every RPC child as one-shot for Pi Processes, including named sessions. Prefer explicit completion when available. Automatic resumption with a job report requires a compatible Pi Processes version. Silent holds still count toward `inactivityTimeout`.
+
 ## [5.0.0]
 
 - Define a subagent in `agents/<dir>/agent.md` and optionally bundle private skills in `agents/<dir>/skills/`. These skills load alongside Pi's usual skills without new frontmatter and are not forwarded to grandchildren.

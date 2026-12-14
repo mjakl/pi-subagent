@@ -20,6 +20,11 @@ test("tool description covers delegation choices without duplicating the schema 
   for (const fieldDoc of Object.values(CALL_FIELDS)) assert.ok(!text.includes(fieldDoc));
 });
 
+test("call fields distinguish session history from a silent running child", () => {
+  assert.match(CALL_FIELDS.session, /Only history persists between calls/);
+  assert.match(CALL_FIELDS.inactivityTimeout, /without child RPC stdout.*silent settlement holds/);
+});
+
 test("root user catalog contains only routing descriptions, preferences and explicit hints", () => {
   const agents = [review, ...["ephemeral", "persistent", "either"].map(preference => ({
     ...review, name: preference, sessionPreference: preference,

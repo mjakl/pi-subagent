@@ -24,6 +24,16 @@ An inherited `--system-prompt` that names an existing readable file is resolved 
 
 The main agent receives a concise text summary for each subagent call. Tool calls, usage, generated session IDs, and creation metadata are available to the TUI and tool result details; the text summary includes only the logical `session` handle in the call header when one was provided.
 
+### Background jobs and settlement
+
+Every call launches a one-shot RPC child. A named session preserves history, not a live process. The runner sets `PI_PROCESSES_ONE_SHOT=1` for every child, including continuations, and keeps RPC open through `agent_settled`, not just the first `agent_end`.
+
+Pi Processes is optional. **Updating pi-subagent alone does not enable automatic resumption.** If the process tool offers an explicit completion action, use it for required results before returning. Pi Processes v4 advertises RPC notifications, but they do not keep a one-shot child alive.
+
+Without an explicit completion action, end the turn with work pending only if the tool guarantees resumption for this run. Compatible versions can keep the child alive until the first job exits and resume it with an exit report. This hold is cancellable, has a safety limit, and remains subject to [caller timeouts](#liveness-timeouts). Long-lived Pi sessions handle jobs asynchronously.
+
+Inspect results for **all** required jobs before reporting success. Don't poll for completion or guess from log patterns. Probe the service itself for readiness, then stop temporary services after use.
+
 ## Agent Skill Directories
 
 Discovery inspects only direct entries in an `agents/` directory: regular `*.md` files and directories containing a file named exactly `agent.md` (lowercase). Both formats may be symlinked, as may the definition file, `skills/`, and `agents/` inside a folder. Broken links and directories without `agent.md` are ignored. Discovery doesn't open a folder's local catalog until that agent runs.
@@ -203,7 +213,7 @@ When multiple calls need `initialContext: "parent"`, they all receive the same p
 
 `inactivityTimeout` and `timeout` are independent:
 
-- `inactivityTimeout` is the normal stuck-run guard. Its countdown starts with the child run and resets only when bytes arrive on the child's RPC stdout. Stderr output and parent synthetic progress updates do not reset it.
+- `inactivityTimeout` is the normal stuck-run guard. Its countdown starts with the child run and resets only when bytes arrive on the child's RPC stdout. Stderr output and parent synthetic progress updates do not reset it. Silent settlement holds count as inactivity even if a background job is busy. Allow for the longest expected gap between RPC events.
 - `timeout` is an exceptional absolute wall-clock deadline. Activity never extends it. Omit it for ordinary stuck-run protection.
 - Either expiry preserves captured partial output and reports a distinct error. On Unix, the child process group receives SIGTERM followed by SIGKILL when needed; on Windows, the existing `taskkill /T /F` process-tree termination path is used.
 
@@ -304,6 +314,7 @@ Recommended integration note: if another extension needs to detect whether it is
 | `--[no-]subagent-prevent-cycles`, `PI_SUBAGENT_PREVENT_CYCLES` | Control the ancestor cycle check (on by default). |
 | `PI_SUBAGENT_DEPTH`, `PI_SUBAGENT_STACK` | Current depth and ancestor identities, maintained by the runner. |
 | `PI_SUBAGENT_AGENT_SKILLS_DIR`, `PI_SUBAGENT_OWNER_CONTEXT`, `PI_SUBAGENT_DELEGATION`, `PI_SUBAGENT_TEMP_PARENT_SESSION` | Internal launch state, not user configuration or persisted authorization. |
+| `PI_PROCESSES_ONE_SHOT` | Set to `1` for all child RPC launches, including named sessions. See [Background jobs and settlement](#background-jobs-and-settlement). |
 | `PI_OFFLINE` | Set to `1` for launched children. |
 
 ## Verify the packed extension on Pi 1.x

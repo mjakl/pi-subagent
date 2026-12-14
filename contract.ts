@@ -23,8 +23,8 @@ export const CALL_FIELDS = {
   thinking: "Override the thinking level for this call.",
   cwd: "Working directory for the child process (defaults to the parent's cwd).",
   initialContext: "Start fresh or copy parent history; existing named sessions ignore this setting.",
-  session: "Create or continue a named session scoped to the persisted parent session, agent and cwd; omit for ephemeral calls.",
-  inactivityTimeout: "Seconds without child RPC stdout before termination, overriding the agent default.",
+  session: "Named session scoped to the persisted parent session, agent and cwd. Only history persists between calls; omit for ephemeral calls.",
+  inactivityTimeout: "Seconds without child RPC stdout before termination, including silent settlement holds. Overrides the agent default.",
   timeout: "Absolute wall-clock limit in seconds, regardless of activity.",
 };
 

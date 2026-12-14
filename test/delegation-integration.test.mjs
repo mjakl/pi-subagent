@@ -217,6 +217,38 @@ function setup(t, { workerThinking } = {}) {
   };
 }
 
+test("real Pi resumes a one-shot named child with a report before settlement", async t => {
+  const fixture = setup(t);
+  // Simulate the optional process extension, not Pi's settlement or RPC events.
+  const hook = path.join(fixture.dir, "job-report.ts");
+  fs.writeFileSync(hook, `
+    export default function (pi) {
+      if (process.env.PI_PROCESSES_ONE_SHOT !== "1") return;
+      let reported = false;
+      pi.on("agent_end", async () => {
+        if (!reported) await new Promise(resolve => setTimeout(resolve, 400));
+      });
+      pi.on("agent_before_settle", () => {
+        if (reported) return;
+        reported = true;
+        return {
+          entries: [{ type: "custom_message", customType: "job-report", display: false,
+            content: JSON.stringify({ tag: "job-exited" }) }],
+          continue: true,
+        };
+      });
+    }
+  `);
+  const rpc = fixture.start({ extraArgs: ["--extension", hook] });
+  const end = await rpc.prompt({ tag: "parent", calls: [childCall("job-running", { session: "work" })] });
+  const [child] = results(end);
+  assert.equal(child.sawAgentSettled, true);
+  assert.deepEqual(child.messages.map(message => message.content[0].text), ["fixture:job-running", "fixture:job-exited"]);
+  const summary = nestedTool(end).content[0].text;
+  assert.match(summary, /fixture:job-exited/);
+  assert.doesNotMatch(summary, /fixture:job-running/);
+});
+
 test("a tools-scoped worker does not receive the parent's delegation catalog", async (t) => {
   const fixture = setup(t);
   fs.writeFileSync(path.join(fixture.agentDir, "agents", "worker.md"),
