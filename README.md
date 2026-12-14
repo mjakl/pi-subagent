@@ -37,7 +37,7 @@ No agents yet? On first run, the extension creates a read-only `explore.md` star
 - **Fan out and watch progress.** Send 1–8 assignments in one tool invocation, up to four running at once. The TUI streams progress; expand the result to inspect each call’s tools, output, token usage, cost, and session details.
 - **Pick up where you left off.** Give the reviewer a `session` handle like `checkout-review` to resume its investigation. History is scoped to the persisted parent session, agent, and `cwd`; cross-process locks keep two calls from writing to the same session at once.
 - **Use one folder convention at every level.** Put private playbooks in `skills/` and helpers in `agents/` beside `agent.md`. Skills load on demand; only the owner gets these additions to its catalogs, not its children or unrelated agents.
-- **Delegate with safeguards.** Project definitions require explicit trust. Depth and cycle guards bound delegation; `PI_SUBAGENT_DENY_AGENTS` blocks names throughout the tree. Set `inactivityTimeout` to stop a silent process tree without imposing a deadline on an active run.
+- **Delegate with safeguards.** Project definitions require explicit trust. Depth and cycle guards bound delegation; `PI_SUBAGENT_DENY_AGENTS` blocks names throughout the tree. Set [`inactivityTimeout`](docs/reference.md#liveness-timeouts) to limit silence on the child’s RPC stream, including while a background job runs.
 
 ## See it in action
 

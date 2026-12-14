@@ -492,10 +492,11 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
     const childSystemPrompt = [
       agent.systemPrompt,
       "## Subagent runtime\n\n" +
-        "Your runtime shuts down after your final response. Finish required commands and inspect their results before returning. " +
-        "Use explicit or blocking waits where available; do not rely on notifications after your final response. " +
-        "Stop temporary services you started for your own work before returning. " +
-        "For a test server: start it, wait for readiness (not exit), run tests, wait for test completion and inspect results, stop the server, then respond.",
+        "This one-shot process exits when Pi settles, even in a named session. " +
+        "If a process tool is available, follow its guidance for this mode. If it promises automatic resumption, " +
+        "you may end your turn and resume with the exit report before settlement. " +
+        "Do not poll or guess completion from log patterns. Inspect all required results before claiming success. " +
+        "Probe the service itself for readiness and stop temporary services you started before finishing.",
     ].filter(Boolean).join("\n\n");
     const promptFile = writePromptToTempFile(agent.name, childSystemPrompt);
     promptTmpDir = promptFile.dir;
@@ -572,6 +573,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
           [SUBAGENT_PREVENT_CYCLES_ENV]: preventCycles ? "1" : "0",
           [SUBAGENT_TEMP_PARENT_SESSION_ENV]: !session && initialContext === "parent" ? "1" : "0",
           [PI_OFFLINE_ENV]: "1",
+          // Named sessions persist history, not the RPC process.
+          PI_PROCESSES_ONE_SHOT: "1",
         },
       });
 
