@@ -41,12 +41,12 @@ function resolveSystemPromptArg(value) {
   try {
     if (fs.statSync(resolved).isFile()) {
       fs.accessSync(resolved, fs.constants.R_OK);
-      return resolved;
+      return { file: resolved };
     }
   } catch {
     // Pi treats non-file inputs as literal prompt text, not path-like strings.
   }
-  return value;
+  return { literal: value };
 }
 
 /** Build child trust flags without approving a different working directory. */
@@ -65,7 +65,7 @@ export function selectInheritedPiArgv(argv, env) {
  * Parse process.argv into groups used for child pi invocations.
  *
  * - extensionArgs: forwarded with path resolution
- * - alwaysProxy: forwarded to every child, rebasing existing system-prompt files
+ * - alwaysProxy: forwarded to every child, except the separately resolved system prompt
  * - fallbackProvider/model/thinking/tools: used only when more specific configuration is absent
  */
 export function parseInheritedCliArgs(argv, env = process.env) {
@@ -78,6 +78,7 @@ export function parseInheritedCliArgs(argv, env = process.env) {
   let fallbackThinking;
   let fallbackTools;
   let fallbackNoTools = false;
+  let systemPrompt;
   let sessionDir;
   let projectTrustOverride;
 
@@ -203,7 +204,7 @@ export function parseInheritedCliArgs(argv, env = process.env) {
 
     if (flagName === "--system-prompt") {
       const [value, skip] = getValue({ allowDashValue: true });
-      if (value !== undefined) alwaysProxy.push(flagName, resolveSystemPromptArg(value));
+      if (value !== undefined) systemPrompt = resolveSystemPromptArg(value);
       i += skip;
       continue;
     }
@@ -224,6 +225,7 @@ export function parseInheritedCliArgs(argv, env = process.env) {
 
     if (
       [
+        "--no-mcp",
         "--no-skills",
         "-ns",
         "--no-prompt-templates",
@@ -307,6 +309,7 @@ export function parseInheritedCliArgs(argv, env = process.env) {
     fallbackThinking,
     fallbackTools,
     fallbackNoTools,
+    systemPrompt,
     sessionDir,
     projectTrustOverride,
   };

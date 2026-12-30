@@ -49,7 +49,8 @@ test("inherited system prompts use parent files and preserve literal text throug
     for (let i = 0; i < inputs.length; i++) {
       const value = [...files, ...literals][Math.floor(i / 2)];
       const expected = files.includes(value) ? path.resolve(parent, value) : value;
-      assert.deepEqual(forwarded[i].alwaysProxy, ["--system-prompt", expected, "--api-key", "unchanged/key"]);
+      assert.deepEqual(forwarded[i].systemPrompt, files.includes(value) ? { file: expected } : { literal: expected });
+      assert.deepEqual(forwarded[i].alwaysProxy, ["--api-key", "unchanged/key"]);
     }
     // Forward paths, not a snapshot: Pi must read the current contents at child startup.
     fs.writeFileSync(file, "Updated parent instructions");
@@ -68,7 +69,7 @@ test("inherited system prompts use parent files and preserve literal text throug
         result.push(loader.getSystemPrompt() ?? null);
       }
       console.log(JSON.stringify(result));
-    `, forwarded.map((parsed) => parsed.alwaysProxy[1]));
+    `, forwarded.map((parsed) => parsed.systemPrompt.file ?? parsed.systemPrompt.literal));
     assert.deepEqual(loaded, [...files.map(() => "Updated parent instructions"), ...literals.map((s) => s || null)]
       .flatMap((value) => [value, value]));
   } finally {

@@ -21,6 +21,7 @@ function makeResult(index, text, overrides = {}) {
     initialContext: "empty",
     exitCode: 0,
     sawAgentEnd: true,
+    sawAgentSettled: true,
     messages: [
       {
         role: "assistant",
@@ -109,4 +110,11 @@ test("writes full-output artifacts with owner-only permissions", () => {
   } finally {
     fs.rmSync(artifact.dir, { recursive: true, force: true });
   }
+});
+
+test("reserves the separator before the marker at the exact byte boundary", () => {
+  const body = `${"x".repeat(51031)}\n${"y".repeat(1000)}`;
+  const summary = formatCallsSummary([makeResult(0, body, { agent: "a" })], () => "/tmp/subagent-full.md");
+  assert.ok(Buffer.byteLength(summary.text) <= DEFAULT_MAX_BYTES);
+  assert.match(summary.text, /\[output truncated\]$/);
 });

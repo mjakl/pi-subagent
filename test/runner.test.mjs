@@ -112,13 +112,14 @@ test("normalizeCompletedResult keeps intermediate assistant output as a failure 
   assert.equal(isResultError(result), true);
 });
 
-test("normalizeCompletedResult treats agent_end with final assistant output as semantic success", () => {
+test("normalizeCompletedResult preserves settled output despite an attributed tool error and nonzero exit", () => {
   const result = makeResult({
     exitCode: 1,
     stopReason: "error",
     errorMessage: "Command exited with code 1",
     stderr: "Command exited with code 1",
     sawAgentEnd: true,
+    sawAgentSettled: true,
     pendingToolError: "Command exited with code 1",
     messages: [
       {
@@ -240,8 +241,8 @@ test("normalizeCompletedResult does not mask process-level errors on abort", () 
 test("normalizeCompletedResult preserves settled completion when teardown is aborted", () => {
   const result = makeResult({
     exitCode: 130,
-    stopReason: "aborted",
-    errorMessage: "Subagent was aborted.",
+    // The caller signal arrives after a normal settlement, not a provider abort.
+    stopReason: "stop",
     stderr: "Subagent was aborted.",
     sawAgentEnd: true,
     sawAgentSettled: true,
@@ -257,7 +258,7 @@ test("normalizeCompletedResult preserves settled completion when teardown is abo
   normalizeCompletedResult(result, true);
 
   assert.equal(result.exitCode, 0);
-  assert.equal(result.stopReason, undefined);
+  assert.equal(result.stopReason, "stop");
   assert.equal(result.errorMessage, undefined);
   assert.equal(isResultSuccess(result), true);
   assert.equal(isResultError(result), false);
@@ -833,7 +834,7 @@ test("runAgent settles prompts handled without an agent run", () => {
   }
 });
 
-test("runAgent does not treat an accepted streaming prompt as handled", () => {
+test("runAgent waits for a started prompt even before Pi reports streaming", () => {
   const { moduleUrl, harnessPath, runJson, cleanup } = createRunnerProcessHarness("accepted");
 
   fs.writeFileSync(
@@ -850,7 +851,7 @@ test("runAgent does not treat an accepted streaming prompt as handled", () => {
           if (!line.trim()) continue;
           const command = JSON.parse(line);
           if (command.type === "prompt") {
-            process.stdout.write(JSON.stringify({ type: "response", command: "prompt", success: true }) + "\\n");
+            process.stdout.write(JSON.stringify({ type: "response", command: "prompt", success: true, data: { disposition: "started" } }) + "\\n");
             finishTimer = setTimeout(() => {
               const message = { role: "assistant", content: [{ type: "text", text: "completed" }], stopReason: "stop", timestamp: 1 };
               process.stdout.write(JSON.stringify({ type: "agent_start" }) + "\\n");
@@ -860,7 +861,7 @@ test("runAgent does not treat an accepted streaming prompt as handled", () => {
             }, 500);
           }
           if (command.type === "get_state") {
-            process.stdout.write(JSON.stringify({ type: "response", id: command.id, command: "get_state", success: true, data: { isStreaming: true } }) + "\\n");
+            process.stdout.write(JSON.stringify({ type: "response", id: command.id, command: "get_state", success: true, data: { isStreaming: false } }) + "\\n");
           }
         }
       }

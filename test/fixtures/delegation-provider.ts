@@ -71,6 +71,7 @@ export default function (pi: ExtensionAPI) {
               ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [],
             entries: ctx.sessionManager.getEntries(),
             contextMessages: context.messages,
+            activeTools: pi.getActiveTools(),
             tools: pi.getAllTools().map((tool) => tool.name),
             systemPrompt,
             skillsDir: process.env.PI_SUBAGENT_AGENT_SKILLS_DIR ?? null,

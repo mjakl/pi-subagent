@@ -1,4 +1,5 @@
 import test from "node:test";
+import { normalizeCompletedResult, isResultSuccess } from "../types.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -167,10 +168,11 @@ test("records agent settlement separately from low-level agent_end", () => {
   assert.equal(result.sawAgentSettled, true);
 });
 
-test("deeply nested assistant content becomes a process error instead of throwing", () => {
+test("unserializable assistant content becomes a process error instead of throwing", () => {
   const result = makeResult();
-  let nested = {};
-  for (let index = 0; index < 20_000; index++) nested = { nested };
+  // JSON.stringify's nesting limit varies by engine. Cycles always fail.
+  const nested = {};
+  nested.self = nested;
   const message = {
     role: "assistant",
     content: [{ type: "toolCall", id: "deep", name: "test", arguments: nested }],
@@ -374,4 +376,80 @@ test("process errors remain visible alongside final assistant text", () => {
     getResultSummaryText(result),
     "Done\n\nSubagent process error after completion: Named session did not exit.",
   );
+});
+
+test("only a settled final run can succeed; partial text stays available", () => {
+  const start = { type: "agent_start" };
+  const end = (text, stopReason = "stop") => ({ type: "agent_end", messages: [
+    { role: "assistant", content: [{ type: "text", text }], stopReason },
+  ] });
+  const settled = { type: "agent_settled", aborted: false };
+  for (const [events, reason] of [
+    [[], /before settlement/],
+    [[start], /without completing/],
+    [[start, end(""), settled], /without final assistant output/],
+    [[start, end("   \n"), settled], /without final assistant output/],
+    [[start, { type: "agent_end", messages: [] }, settled], /without final assistant output/],
+    [[{ ...settled, aborted: true }], /aborted/],
+    [[start, end("partial answer", "length"), settled], /output limit/],
+  ]) {
+    for (const exitCode of [0, 1]) {
+      const result = makeResult();
+      for (const event of [start, end("job started"), ...events]) processPiEvent(event, result);
+      result.exitCode = exitCode;
+      normalizeCompletedResult(result, false);
+      assert.equal(isResultSuccess(result), false);
+      assert.notEqual(result.exitCode, 0);
+      assert.match(getResultSummaryText(result), /job started|partial answer/);
+      assert.match(getResultSummaryText(result), reason);
+    }
+  }
+});
+
+test("a successful retry replaces earlier error metadata without losing usage", () => {
+  const result = makeResult();
+  for (const [stopReason, text] of [["error", "retried"], ["stop", "done"]]) {
+    processPiEvent({ type: "agent_start" }, result);
+    processPiEvent({ type: "agent_end", messages: [{ role: "assistant", stopReason,
+      content: [{ type: "text", text }], errorMessage: stopReason === "error" ? "retry" : undefined }] }, result);
+  }
+  processPiEvent({ type: "agent_settled", aborted: false }, result);
+  result.exitCode = 1;
+  normalizeCompletedResult(result, false);
+  assert.equal(isResultSuccess(result), true);
+  assert.equal(result.usage.turns, 2);
+  assert.equal(result.errorMessage, undefined);
+  assert.equal(getResultSummaryText(result), "done");
+});
+
+test("escaped JSON fits the capture window with a visible truncation marker", () => {
+  const result = makeResult();
+  const text = '"'.repeat(3 * 1024 * 1024);
+  const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
+  processPiEvent({ type: "agent_end", messages: [message] }, result);
+  assert.equal(result.messages.length, 1);
+  assert.ok(Buffer.byteLength(JSON.stringify(result.messages[0])) <= 5 * 1024 * 1024);
+  assert.match(getFinalAssistantText(result.messages), /^"+\n\n\[Subagent response truncated during capture\]$/);
+});
+
+test("an agent run supersedes a handled prompt and must settle on its own", () => {
+  const result = makeResult();
+  processPiEvent({ type: "response", command: "prompt", success: true, data: { disposition: "handled" } }, result);
+  assert.equal(result.sawAgentSettled, undefined);
+  processPiEvent({ type: "response", command: "get_state", id: "pi-subagent-prompt-state",
+    success: true, data: { isStreaming: false } }, result);
+  assert.equal(result.handledWithoutAgent, true);
+  processPiEvent({ type: "agent_start" }, result);
+  assert.equal(result.handledWithoutAgent, undefined);
+  result.exitCode = 1;
+  normalizeCompletedResult(result, false);
+  assert.equal(isResultSuccess(result), false);
+});
+
+test("the summary preserves the diagnostic on startup failure", () => {
+  const result = makeResult();
+  result.exitCode = 1;
+  result.stderr = "Unknown model: fixture\n";
+  normalizeCompletedResult(result, false);
+  assert.match(getResultSummaryText(result), /Unknown model: fixture/);
 });

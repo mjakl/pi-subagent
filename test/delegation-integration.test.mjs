@@ -7,7 +7,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { ProjectTrustStore, SessionManager } from "@earendil-works/pi-coding-agent";
+import { ProjectTrustStore, SessionManager, VERSION } from "@earendil-works/pi-coding-agent";
 import { resolveChildSessionDir } from "../session-paths.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -248,6 +248,29 @@ test("real Pi continues a named child before settlement", async t => {
   assert.doesNotMatch(summary, /fixture:first-turn/);
 });
 
+test("an interrupted continuation cannot succeed with the preceding status", async t => {
+  const fixture = setup(t);
+  const hook = path.join(fixture.dir, "interrupt.ts");
+  fs.writeFileSync(hook, `
+    export default function (pi) {
+      if (!(Number(process.env.PI_SUBAGENT_DEPTH) > 0)) return;
+      let runs = 0;
+      pi.on("agent_start", () => { if (++runs === 2) process.exit(1); });
+      pi.on("agent_before_settle", () => ({
+        entries: [{ type: "custom_message", customType: "continuation", display: false,
+          content: JSON.stringify({ tag: "interrupted" }) }],
+        continue: true,
+      }));
+    }
+  `);
+  const rpc = fixture.start({ extraArgs: ["--extension", hook] });
+  const tool = nestedTool(await rpc.prompt({ tag: "parent", calls: [childCall("in-progress")] }));
+  assert.equal(tool.isError, true);
+  assert.equal(tool.details.results[0].exitCode, 1);
+  assert.match(tool.content[0].text, /0\/1 succeeded/);
+  assert.match(tool.content[0].text, /fixture:in-progress/);
+});
+
 test("a tools-scoped worker does not receive the parent's delegation catalog", async (t) => {
   const fixture = setup(t);
   fs.writeFileSync(path.join(fixture.agentDir, "agents", "worker.md"),
@@ -256,6 +279,32 @@ test("a tools-scoped worker does not receive the parent's delegation catalog", a
   results(await rpc.prompt({ tag: "parent", calls: [childCall("scoped-worker")] }));
   assert.match(fixture.observation("parent").systemPrompt, /<subagents>/);
   assert.doesNotMatch(fixture.observation("scoped-worker").systemPrompt, /<subagents>/);
+});
+
+test("inheriting a restricted selection does not restrict explicit specialists", async t => {
+  const fixture = setup(t);
+  fs.writeFileSync(path.join(fixture.agentDir, "agents", "leaf.md"),
+    "---\nname: leaf\ndescription: Specialist\ntools: read,bash\n---\nSpecialist.\n");
+  // Modifier syntax was introduced in Pi 1.1. Older hosts use a plain list.
+  const selection = VERSION.startsWith("1.0.") ? "subagent,read" : "+subagent,+read";
+  const rpc = fixture.start({ withBuiltinTools: true, extraArgs: ["--no-tools", "--tools", selection] });
+  results(await rpc.prompt({ tag: "parent", calls: [childCall("inherited"), childCall("explicit", { agent: "leaf" })] }));
+  for (const tag of ["parent", "inherited"]) {
+    assert.deepEqual(fixture.observation(tag).activeTools.sort(), ["read", "subagent"]);
+  }
+  assert.deepEqual(fixture.observation("explicit").activeTools.sort(), ["bash", "read"]);
+});
+
+test("a literal system prompt cannot turn into a file in a child directory", async t => {
+  const fixture = setup(t);
+  const child = path.join(fixture.cwd, "child");
+  fs.mkdirSync(child);
+  fs.writeFileSync(path.join(child, "instructions.md"), "Unexpected child contents");
+  const rpc = fixture.start({ extraArgs: ["--system-prompt", "instructions.md"] });
+  results(await rpc.prompt({ tag: "parent", calls: [childCall("literal", { cwd: child })] }));
+  const { systemPrompt } = fixture.observation("literal");
+  assert.match(systemPrompt, /instructions\.md/);
+  assert.doesNotMatch(systemPrompt, /Unexpected child contents/);
 });
 
 function writeSkill(dir, name, body) {

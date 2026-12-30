@@ -24,7 +24,7 @@ import {
   parseInheritedCliArgs,
   selectInheritedPiArgv,
 } from "./runner-cli.js";
-import { processPiJsonLine } from "./runner-events.js";
+import { processPiEvent } from "./runner-events.js";
 import {
   type CallThinkingLevel,
   type InitialContext,
@@ -302,11 +302,9 @@ export function buildPiArgs(
   } else if (agent.tools && agent.tools.length > 0) {
     args.push("--tools", agent.tools.join(","));
   } else if (agent.tools === undefined) {
-    if (inheritedCliArgs.fallbackTools !== undefined) {
-      args.push("--tools", inheritedCliArgs.fallbackTools);
-    } else if (inheritedCliArgs.fallbackNoTools) {
-      args.push("--no-tools");
-    }
+    // --tools +name modifies the base selection. Only inheriting agents use that base.
+    if (inheritedCliArgs.fallbackNoTools) args.push("--no-tools");
+    if (inheritedCliArgs.fallbackTools !== undefined) args.push("--tools", inheritedCliArgs.fallbackTools);
   }
 
   if (systemPromptPath) args.push("--append-system-prompt", systemPromptPath);
@@ -528,6 +526,19 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
       callThinking,
       skillsDir,
     );
+
+    // Pi interprets --system-prompt as a file if it exists in the child's cwd.
+    // Transport literal text through our private prompt directory so a different
+    // cwd cannot silently replace it. Actual parent files still load by path.
+    const basePrompt = inheritedCliArgs.systemPrompt;
+    if (basePrompt) {
+      let input = basePrompt.file;
+      if (input === undefined) {
+        input = path.join(promptFile.dir, "base.md");
+        fs.writeFileSync(input, basePrompt.literal, { mode: 0o600, flag: "wx" });
+      }
+      piArgs.push("--system-prompt", input);
+    }
 
     const ownerContext: OwnerContext | undefined = agent.agentsDir && isDirectory(agent.agentsDir) ? {
       version: 1,
@@ -792,18 +803,18 @@ export async function runAgent(opts: RunAgentOptions): Promise<SingleResult> {
           })}\n`);
         }
 
-        if (processPiJsonLine(line, result)) emitUpdate();
-        if (result.sawAgentStart) clearRpcHandledTimer();
-        if (
-          result.rpcPromptIdle &&
-          !result.sawAgentStart &&
-          !result.sawAgentSettled
-        ) {
-          result.handledWithoutAgent = true;
-          result.sawAgentSettled = true;
+        if (processPiEvent(event, result)) emitUpdate();
+        if (event?.type === "agent_start") {
+          clearRpcHandledTimer();
+          clearSemanticCompletionTimer();
+          clearPersistentSessionExitTimer();
+          resetInactivityTimeout();
         }
+        // Even a handled command may asynchronously start an agent. Confirm
+        // idleness after the grace period, but never infer it for a started run.
         if (
           result.rpcPromptAccepted &&
+          (!result.rpcPromptDisposition || result.rpcPromptDisposition === "handled") &&
           !result.sawAgentStart &&
           !result.sawAgentSettled &&
           !rpcHandledTimer

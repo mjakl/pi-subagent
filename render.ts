@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
-import { getProcessErrorText, getResultSummaryText } from "./runner-events.js";
+import { getResultErrorText, getResultSummaryText } from "./runner-events.js";
 import {
 	type DisplayItem,
 	type InitialContext,
@@ -76,7 +76,10 @@ function formatToolCall(toolName: string, args: Record<string, unknown>, fg: The
 	switch (toolName) {
 		case "bash": {
 			const cmd = (args.command as string) || "...";
-			return fg("muted", "$ ") + fg("toolOutput", truncate(cmd, 60));
+			const cwd = typeof args.cwd === "string"
+				? `[cwd: ${JSON.stringify(args.cwd).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, c => `\\u{${c.codePointAt(0)?.toString(16)}}`)}] `
+				: "";
+			return fg("muted", `${cwd}$ `) + fg("toolOutput", truncate(cmd, 60));
 		}
 		case "read": {
 			let text = fg("accent", shortenPath(pathArg));
@@ -261,7 +264,7 @@ function renderCallsExpanded(
 		const rIcon = statusIcon(r, theme);
 		const displayItems = getDisplayItems(r.messages);
 		const finalOutput = getFinalOutput(r.messages);
-		const processErrorText = getProcessErrorText(r);
+		const errorText = getResultErrorText(r);
 		const label = formatResultLabel(r, index);
 
 		container.addChild(new Spacer(1));
@@ -292,9 +295,9 @@ function renderCallsExpanded(
 			container.addChild(new Text(theme.fg("error", getResultSummaryText(r)), 0, 0));
 		}
 
-		if (processErrorText && finalOutput) {
+		if (errorText && finalOutput) {
 			container.addChild(new Spacer(1));
-			container.addChild(new Text(theme.fg("error", processErrorText), 0, 0));
+			container.addChild(new Text(theme.fg("error", errorText), 0, 0));
 		}
 
 		const taskUsage = formatUsage(r.usage, r.model);
@@ -331,13 +334,13 @@ function renderCallsCollapsed(
 	for (const [index, r] of details.results.entries()) {
 		const rIcon = statusIcon(r, theme);
 		const displayItems = getDisplayItems(r.messages);
-		const processErrorText = getProcessErrorText(r);
+		const errorText = getResultErrorText(r);
 		text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", formatResultLabel(r, index))} ${rIcon}`;
 		if (displayItems.length === 0) {
 			text += `\n${theme.fg(r.exitCode === -1 ? "muted" : isResultError(r) ? "error" : "muted", r.exitCode === -1 ? "(running...)" : getResultSummaryText(r))}`;
 		} else {
 			text += `\n${renderDisplayItems(displayItems, false, theme, COLLAPSED_LINE_COUNT)}`;
-			if (processErrorText) text += `\n${theme.fg("error", processErrorText)}`;
+			if (errorText) text += `\n${theme.fg("error", errorText)}`;
 			if (countDisplayLines(displayItems) > COLLAPSED_LINE_COUNT) {
 				text += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
 			}
