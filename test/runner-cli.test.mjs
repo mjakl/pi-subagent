@@ -170,9 +170,8 @@ test("resolves inherited relative resource paths against the parent cwd", () => 
       "my-org/dark",
       "--theme",
       themePath,
-      "--system-prompt",
-      "You are helpful",
     ]);
+    assert.deepEqual(parsed.systemPrompt, { literal: "You are helpful" });
     assert.equal(parsed.sessionDir, sessionDir);
   } finally {
     process.chdir(previousCwd);
@@ -182,6 +181,7 @@ test("resolves inherited relative resource paths against the parent cwd", () => 
 
 test("does not consume positional prompts after built-in boolean flags", () => {
   const forwardedBooleans = [
+    "--no-mcp",
     "--no-context-files",
     "-nc",
     "--no-builtin-tools",

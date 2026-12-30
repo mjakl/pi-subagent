@@ -56,7 +56,9 @@ export interface SingleResult {
 	sawAgentStart?: boolean;
 	sawAgentEnd?: boolean;
 	sawAgentSettled?: boolean;
+	missingFinalAnswer?: boolean;
 	rpcPromptAccepted?: boolean;
+	rpcPromptDisposition?: "started" | "queued" | "handled";
 	rpcPromptIdle?: boolean;
 	handledWithoutAgent?: boolean;
 	/** Immediately pending failed-tool text for terminal-status attribution. */
@@ -108,14 +110,13 @@ export function hasFinalAssistantOutput(r: Pick<SingleResult, "messages">): bool
 export function hasSemanticCompletion(
 	r: Pick<
 		SingleResult,
-		"messages" | "sawAgentEnd" | "stopReason" | "errorMessage" | "pendingToolError" | "handledWithoutAgent"
+		"messages" | "sawAgentEnd" | "sawAgentSettled" | "missingFinalAnswer" | "stopReason" | "errorMessage" | "pendingToolError" | "handledWithoutAgent"
 	>,
 ): boolean {
 	if (r.handledWithoutAgent) return true;
-	if (!r.sawAgentEnd || !hasFinalAssistantOutput(r)) return false;
-	if (r.stopReason === "aborted") return false;
+	if (!r.sawAgentSettled || !r.sawAgentEnd || r.missingFinalAnswer || !hasFinalAssistantOutput(r)) return false;
 	if (r.stopReason === "error") return hasAttributedToolError(r);
-	return true;
+	return r.stopReason === "stop" || r.stopReason === undefined;
 }
 
 /** Whether a result should be treated as successful by the wrapper/UI. */
@@ -133,64 +134,44 @@ export function isResultError(r: SingleResult): boolean {
 
 /** Reconcile process exit status with semantic completion observed from Pi's event stream. */
 export function normalizeCompletedResult(result: SingleResult, wasAborted: boolean): SingleResult {
-	const hasSemanticSuccess = hasSemanticCompletion(result);
-	const completedBeforeAbort =
-		result.sawAgentSettled &&
-		(hasSemanticSuccess ||
-			(result.stopReason === "aborted" && result.sawAgentEnd && hasFinalAssistantOutput(result)));
-	if (wasAborted) {
-		if (completedBeforeAbort && !result.processError) {
-			result.exitCode = 0;
-			if (result.stopReason === "aborted" || result.stopReason === "error") {
-				result.stopReason = undefined;
-			}
-			if (
-				result.errorMessage === "Subagent was aborted." ||
-				result.errorMessage === result.stderr.trim()
-			) {
-				result.errorMessage = undefined;
-			}
-		} else if (result.processError) {
-			if (result.exitCode <= 0) result.exitCode = 1;
-			if (!result.stopReason) result.stopReason = "error";
-			if (!result.errorMessage && result.stderr.trim()) {
-				result.errorMessage = result.stderr.trim();
-			}
-		} else {
-			result.exitCode = 130;
-			result.stopReason = "aborted";
-			result.errorMessage = "Subagent was aborted.";
-			if (!result.stderr.trim()) result.stderr = "Subagent was aborted.";
-		}
+	if (result.processError) {
+		if (result.exitCode <= 0) result.exitCode = 1;
+		result.stopReason ||= "error";
+		result.errorMessage ||= result.stderr.trim();
 		return result;
 	}
 
-	if (result.exitCode === 0 && !hasSemanticSuccess) {
-		result.exitCode = 1;
-		if (!result.stopReason) result.stopReason = "error";
-		if (!result.errorMessage) {
-			result.errorMessage = result.sawAgentEnd
-				? "Subagent completed without final assistant output."
-				: "Subagent exited without completing an agent run.";
-		}
-		if (!result.stderr.trim()) result.stderr = result.errorMessage;
+	// A late caller cancellation or nonzero teardown exit cannot undo a settled
+	// answer. An aborted provider response or aborted settlement is never success.
+	if (hasSemanticCompletion(result)) {
+		result.exitCode = 0;
+		if (result.stopReason === "error") result.stopReason = undefined;
+		if (result.errorMessage === result.stderr.trim()) result.errorMessage = undefined;
+		return result;
 	}
 
-	if (result.exitCode > 0) {
-		if (hasSemanticSuccess && !result.processError) {
-			result.exitCode = 0;
-			if (result.stopReason === "error") result.stopReason = undefined;
-			if (result.errorMessage === result.stderr.trim()) {
-				result.errorMessage = undefined;
-			}
-		} else {
-			if (!result.stopReason) result.stopReason = "error";
-			if (!result.errorMessage && result.stderr.trim()) {
-				result.errorMessage = result.stderr.trim();
-			}
+	if (wasAborted) {
+		result.exitCode = 130;
+		result.stopReason = "aborted";
+		result.errorMessage = "Subagent was aborted.";
+	} else {
+		if (result.exitCode <= 0) result.exitCode = 1;
+		if (result.stopReason === "length") {
+			result.errorMessage = "Model output limit reached.";
+		} else if (result.stopReason === "aborted") {
+			result.errorMessage ||= "Subagent was aborted.";
+		} else if (result.stopReason !== "error" || hasAttributedToolError(result)) {
+			result.stopReason = "error";
+			result.pendingToolError = undefined;
+			result.errorMessage = !result.sawAgentEnd
+				? result.stderr.trim() || "Subagent exited without completing an agent run."
+				: !result.sawAgentSettled
+					? "Subagent exited before settlement."
+					: "Subagent completed without final assistant output.";
 		}
+		result.errorMessage ||= result.stderr.trim() || "Subagent failed.";
 	}
-
+	if (!result.stderr.trim()) result.stderr = result.errorMessage;
 	return result;
 }
 

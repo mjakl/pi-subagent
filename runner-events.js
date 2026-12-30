@@ -58,8 +58,8 @@ function updateAssistantMetadata(result, message) {
   if (!message || message.role !== "assistant") return;
   if (!result.model && message.model) result.model = message.model;
   if (result.processError) return;
-  if (message.stopReason) result.stopReason = message.stopReason;
-  if (message.errorMessage) result.errorMessage = message.errorMessage;
+  result.stopReason = message.stopReason;
+  result.errorMessage = message.errorMessage;
 }
 
 function truncateUtf8(text, maxBytes) {
@@ -71,20 +71,30 @@ function truncateUtf8(text, maxBytes) {
 function compactOversizedAssistantMessage(message) {
   const text = getTextContent(message.content);
   if (!text) return null;
-  const markerBytes = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
-  const compactText =
-    Buffer.byteLength(text, "utf8") > MAX_CAPTURED_MESSAGE_BYTES - markerBytes - 1024
-      ? `${truncateUtf8(text, MAX_CAPTURED_MESSAGE_BYTES - markerBytes - 1024)}${TRUNCATION_MARKER}`
-      : text;
-  return {
+  const compact = {
     role: "assistant",
-    content: [{ type: "text", text: compactText }],
+    content: [{ type: "text", text: "" }],
     model: message.model,
     stopReason: message.stopReason,
     errorMessage: message.errorMessage,
     timestamp: message.timestamp,
     usage: message.usage,
   };
+  // The capture budget counts JSON bytes, not just UTF-8. Leave room for escaped
+  // quotes, control characters and the marker before evicting any earlier turns.
+  const room = MAX_CAPTURED_MESSAGE_BYTES - Buffer.byteLength(JSON.stringify(compact));
+  const prefixBudget = room - (Buffer.byteLength(JSON.stringify(TRUNCATION_MARKER)) - 2);
+  if (prefixBudget <= 0) return null;
+  if (Buffer.byteLength(JSON.stringify(text)) - 2 <= room) {
+    compact.content[0].text = text;
+  } else {
+    let prefix = truncateUtf8(text, prefixBudget);
+    while (Buffer.byteLength(JSON.stringify(prefix)) - 2 > prefixBudget) {
+      prefix = prefix.slice(0, Math.floor(prefix.length / 2)).replace(/[\uD800-\uDBFF]$/, "");
+    }
+    compact.content[0].text = prefix + TRUNCATION_MARKER;
+  }
+  return compact;
 }
 
 function addAssistantMessage(result, message) {
@@ -189,6 +199,16 @@ export function processPiEvent(event, result) {
   switch (event.type) {
     case "agent_start":
       result.sawAgentStart = true;
+      result.handledWithoutAgent = undefined;
+      // A retry or continuation owns its own completion evidence. Retain the
+      // earlier messages and usage for display, never as proof this run finished.
+      result.sawAgentEnd = false;
+      result.sawAgentSettled = false;
+      result.pendingToolError = undefined;
+      if (!result.processError) {
+        result.stopReason = undefined;
+        result.errorMessage = undefined;
+      }
       return false;
 
     case "message_end":
@@ -199,9 +219,13 @@ export function processPiEvent(event, result) {
       if (event.message?.role === "assistant") result.pendingToolError = undefined;
       return addAssistantMessage(result, event.message);
 
-    case "agent_end":
+    case "agent_end": {
       result.sawAgentEnd = true;
-      return addAssistantMessages(result, event.messages);
+      const changed = addAssistantMessages(result, event.messages);
+      const last = Array.isArray(event.messages) ? event.messages.at(-1) : undefined;
+      result.missingFinalAnswer = last?.role !== "assistant" || !getTextContent(last.content);
+      return changed;
+    }
 
     case "tool_execution_end":
       addToolError(result, event);
@@ -209,11 +233,17 @@ export function processPiEvent(event, result) {
 
     case "agent_settled":
       result.sawAgentSettled = true;
+      if (event.aborted && !result.processError) {
+        result.handledWithoutAgent = undefined;
+        result.stopReason = "aborted";
+        result.errorMessage ||= "Subagent run was aborted before completion.";
+      }
       return false;
 
     case "response":
       if (event.command === "prompt" && event.success === true) {
         result.rpcPromptAccepted = true;
+        result.rpcPromptDisposition = event.data?.disposition;
       } else if (
         event.command === "get_state" &&
         event.id === "pi-subagent-prompt-state" &&
@@ -221,6 +251,11 @@ export function processPiEvent(event, result) {
         event.data?.isStreaming === false
       ) {
         result.rpcPromptIdle = true;
+        if (!result.sawAgentStart && !result.sawAgentSettled &&
+            (!result.rpcPromptDisposition || result.rpcPromptDisposition === "handled")) {
+          result.handledWithoutAgent = true;
+          result.sawAgentSettled = true;
+        }
       } else if (event.success === false) {
         if (!result.processError) {
           const message = typeof event.error === "string" ? event.error : "Subagent RPC prompt failed.";
@@ -264,7 +299,7 @@ export function getFinalAssistantText(messages) {
       .map((part) => part.text)
       .filter((partText) => partText.length > 0)
       .join("");
-    if (text) return text;
+    if (text.trim()) return text;
   }
 
   return "";
@@ -283,11 +318,8 @@ export function getProcessErrorText(result) {
   return `Subagent process error after completion: ${message}`;
 }
 
-export function getResultSummaryText(result) {
-  const finalText = getFinalAssistantText(result?.messages);
-  if (!finalText && result?.handledWithoutAgent) {
-    return "Subagent prompt was handled without an agent response.";
-  }
+export function getResultErrorText(result) {
+  if (result?.stopReason === "length") return "Subagent incomplete: model output limit reached.";
   const processErrorText = getProcessErrorText(result);
   const terminalErrorText =
     !processErrorText &&
@@ -297,7 +329,15 @@ export function getResultSummaryText(result) {
     result.errorMessage.trim()
       ? `Subagent ${result.stopReason}: ${result.errorMessage.trim()}`
       : "";
-  const errorText = processErrorText || terminalErrorText;
+  return processErrorText || terminalErrorText;
+}
+
+export function getResultSummaryText(result) {
+  const finalText = getFinalAssistantText(result?.messages);
+  if (!finalText && result?.handledWithoutAgent && !result.processError) {
+    return "Subagent prompt was handled without an agent response.";
+  }
+  const errorText = getResultErrorText(result);
   const captureText = result?.captureTruncated
     ? "[Earlier or oversized subagent messages were omitted at the capture limit.]"
     : "";

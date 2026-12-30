@@ -144,3 +144,16 @@ test("expanded renderer tolerates legacy pre-prompt results with task", async ()
     cleanup();
   }
 });
+
+test("nested Bash calls show the quoted cwd in both views", async t => {
+  const { moduleUrl, cleanup } = createTestableRenderModule();
+  t.after(cleanup);
+  const { renderResult } = await import(moduleUrl);
+  const result = { details: { results: [{ agent: "worker", exitCode: -1, usage: {}, messages: [
+    { role: "assistant", content: [{ type: "toolCall", name: "bash", arguments: { cwd: "my dir\n\u202e", command: "pwd" } }] },
+  ] }] } };
+  for (const expanded of [true, false]) {
+    const text = collectText(renderResult(result, expanded, theme)).join("\n");
+    assert.ok(text.includes('[cwd: "my dir\\n\\u{202e}"] $ pwd'), text);
+  }
+});

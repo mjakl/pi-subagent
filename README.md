@@ -134,7 +134,7 @@ Each directory resolves collisions before scopes merge. A within-directory colli
 | `description` | Required | Tells the calling agent when to use this specialist. |
 | `model` | Parent’s current model | Default model; accepts provider-qualified IDs. |
 | `thinking` | Startup `--thinking`, then child default/session setting | Reasoning level, not the parent’s live thinking level. |
-| `tools` | Parent/default Pi tools | Comma-separated list or array of tool names, including extension tools. Empty inherits. |
+| `tools` | Parent/default Pi tools | Explicit list (comma-separated or array) replaces the parent selection and can add tools. Empty inherits the startup selection, including `--no-tools` with `--tools +name`. Explicit `--exclude-tools` still applies. |
 | `noTools` | `false` | `true` disables all built-in, extension, and custom tools; wins over `tools`. |
 | `inactivityTimeout` | Disabled | Integer seconds (1–2,147,483) without child RPC stdout activity before process-tree termination. |
 | `sessionPreference` | None | Advisory: `ephemeral`, `persistent`, or `either`. Does not create or require a session. |

@@ -91,7 +91,7 @@ function buildBoundedSummary(
   const sectionHeaders = results.map(
     (result, index) => `\n\n[${formatCompactResultLabel(result, index)}] ${resultStatus(result)}:\n`,
   );
-  const fixedText = prelude + sectionHeaders.map((header) => `${header}${marker}`).join("");
+  const fixedText = prelude + sectionHeaders.map((header) => `${header}\n${marker}`).join("");
   const availableBytes = Math.max(0, DEFAULT_MAX_BYTES - Buffer.byteLength(fixedText, "utf8"));
   const availableLines = Math.max(0, DEFAULT_MAX_LINES - countLines(fixedText));
   const perResultBytes = Math.max(1, Math.floor(availableBytes / Math.max(1, results.length)));

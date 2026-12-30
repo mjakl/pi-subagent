@@ -20,13 +20,15 @@ Each subagent runs in a separate `pi` process:
 - Started with `PI_OFFLINE=1` to skip startup network operations and reduce latency.
 - Inherits relevant parent configuration such as extensions, theme/skill flags, startup `--thinking` fallback (not live parent reasoning), tool defaults, and custom session storage when applicable. When neither the call nor agent file sets a model, the child receives the parent session's current effective provider/model at delegation time. Temporary `--approve` trust is inherited only when the child uses the same working directory; `--no-approve` is always preserved. A per-call `model` overrides the agent file's default model.
 
-An inherited `--system-prompt` that names an existing readable file is resolved against the parent's startup cwd before forwarding. The child reads that file at startup, even when its cwd differs; literal prompt text is forwarded unchanged. File contents are not cached or snapshotted.
+An inherited `--system-prompt` that names an existing readable file is resolved against the parent's startup cwd before forwarding. The child reads that file at startup, even when its cwd differs; literal prompt text travels in a private temporary file to prevent a namesake file in the child directory from replacing it. Parent file contents are not cached or snapshotted.
 
 The main agent receives a concise text summary for each subagent call. Tool calls, usage, generated session IDs, and creation metadata are available to the TUI and tool result details; the text summary includes only the logical `session` handle in the call header when one was provided.
 
 ### Child lifetime and settlement
 
 Every call launches a one-shot RPC child. The runner keeps RPC open through `agent_settled`, not just the first `agent_end`. The child exits at settlement, even for named sessions. Only history persists between calls.
+
+Only the final run's answer counts as completion. Interrupted continuations, aborted settlements, missing answers and model output limits report failure while preserving captured text. An already settled answer survives a late caller cancellation or nonzero teardown exit unless a process failure was recorded. Prompts handled without an agent run remain a separate successful case.
 
 Yield a turn with work pending only if a tool guarantees continuation before settlement. Don't rely on another turn after settlement. Inspect all required results before reporting success and stop any temporary services you started.
 
